@@ -1,144 +1,157 @@
 package com.soroushfathi.walkingcompanion.presentation
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.VibratorManager
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.wear.ambient.AmbientLifecycleObserver
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.soroushfathi.walkingcompanion.presentation.theme.WalkingCompanionTheme
+import com.soroushfathi.walkingcompanion.session.Phase
+import com.soroushfathi.walkingcompanion.session.Session
+import com.soroushfathi.walkingcompanion.session.WalkSession
 import kotlinx.coroutines.delay
+import java.util.Locale
 
-private enum class Phase { IDLE, WALK, WALK_DONE, REST, REST_DONE, FINISHED }
-
-private val WALK_END_PATTERN = longArrayOf(0, 500, 200, 500) // two long pulses
-private val REST_END_PATTERN = longArrayOf(0, 150, 120, 150, 120, 150) // three short pulses
+private const val KEY_WALK = "walk_minutes"
+private const val KEY_REST = "rest_seconds"
 
 class MainActivity : ComponentActivity() {
+    private var ambient by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
-        setContent { WalkingCompanionTheme { AppScaffold { WearApp() } } }
+        // Ambient support keeps the timer on screen (dimmed) instead of dropping to the watch face.
+        lifecycle.addObserver(
+            AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
+                override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) {
+                    // No session running: behave like a normal app and let the watch face come back.
+                    // shortcut: no burn-in pixel shifting; the ambient text is small and changes each interval.
+                    if (WalkSession.state.value.isActive) ambient = true else finish()
+                }
+
+                override fun onExitAmbient() {
+                    ambient = false
+                }
+            })
+        )
+        setContent { WalkingCompanionTheme { AppScaffold { WalkApp(ambient) } } }
     }
 }
 
 @Composable
-private fun WearApp() {
+private fun WalkApp(ambient: Boolean) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("walk_settings", Context.MODE_PRIVATE) }
+    var walkMinutes by remember { mutableIntStateOf(prefs.getInt(KEY_WALK, 3)) }
+    var restSeconds by remember { mutableIntStateOf(prefs.getInt(KEY_REST, 30)) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    val session by WalkSession.state.collectAsState()
+    // Without it the timer still works; only the notification/watch-face icon is hidden.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    var walkMinutes by remember { mutableIntStateOf(prefs.getInt("walk_minutes", 3)) }
-    var restSeconds by remember { mutableIntStateOf(prefs.getInt("rest_seconds", 30)) }
-    var phase by remember { mutableStateOf(Phase.IDLE) }
-    var remainingMs by remember { mutableLongStateOf(0L) }
-    var totalMs by remember { mutableLongStateOf(0L) }
-    var sessionStart by remember { mutableLongStateOf(0L) }
-    var showSettings by remember { mutableStateOf(false) }
+    BackHandler(enabled = showSettings && !ambient) { showSettings = false }
 
-    val sessionActive = phase != Phase.IDLE && phase != Phase.FINISHED
-
-    // Total timer: ticks while the session is live.
-    LaunchedEffect(sessionActive) {
-        while (sessionActive) {
-            totalMs = SystemClock.elapsedRealtime() - sessionStart
-            delay(200)
-        }
-    }
-
-    // Interval countdown; vibrates and advances when it hits zero.
-    LaunchedEffect(phase) {
-        val (durationMs, next, pattern) = when (phase) {
-            Phase.WALK -> Triple(walkMinutes * 60_000L, Phase.WALK_DONE, WALK_END_PATTERN)
-            Phase.REST -> Triple(restSeconds * 1_000L, Phase.REST_DONE, REST_END_PATTERN)
-            else -> return@LaunchedEffect
-        }
-        val end = SystemClock.elapsedRealtime() + durationMs
-        do {
-            remainingMs = (end - SystemClock.elapsedRealtime()).coerceAtLeast(0)
-            delay(100)
-        } while (remainingMs > 0)
-        vibrate(context, pattern)
-        phase = next
-    }
-
-    fun startInterval(p: Phase) {
-        remainingMs = if (p == Phase.WALK) walkMinutes * 60_000L else restSeconds * 1_000L
-        phase = p
-    }
-
-    BackHandler(enabled = showSettings) { showSettings = false }
-
-    if (showSettings) {
-        SettingsScreen(
+    when {
+        ambient -> AmbientScreen(session)
+        showSettings -> SettingsScreen(
             walkMinutes = walkMinutes,
             restSeconds = restSeconds,
             onWalkChange = {
                 walkMinutes = it
-                prefs.edit().putInt("walk_minutes", it).apply()
+                prefs.edit().putInt(KEY_WALK, it).apply()
             },
             onRestChange = {
                 restSeconds = it
-                prefs.edit().putInt("rest_seconds", it).apply()
+                prefs.edit().putInt(KEY_REST, it).apply()
             },
             onDone = { showSettings = false },
         )
-    } else {
-        TimerScreen(
-            phase = phase,
-            remainingMs = remainingMs,
-            totalMs = totalMs,
+        else -> TimerScreen(
+            session = session,
             walkMinutes = walkMinutes,
             restSeconds = restSeconds,
             onStart = {
-                sessionStart = SystemClock.elapsedRealtime()
-                totalMs = 0L
-                startInterval(Phase.WALK)
+                WalkSession.act(context) { s, now -> s.start(now, walkMinutes * 60_000L) }
+                if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             },
-            onRest = { startInterval(Phase.REST) },
-            onWalk = { startInterval(Phase.WALK) },
-            onEnd = {
-                totalMs = SystemClock.elapsedRealtime() - sessionStart
-                phase = Phase.FINISHED
-            },
+            onRest = { WalkSession.act(context) { s, now -> s.rest(now, restSeconds * 1_000L) } },
+            onWalk = { WalkSession.act(context) { s, now -> s.walk(now, walkMinutes * 60_000L) } },
+            onEnd = { WalkSession.act(context) { s, now -> s.end(now) } },
             onSettings = { showSettings = true },
         )
     }
 }
 
+/** Ticks while [running]; the timer UI reads it, so only that UI recomposes. */
+@Composable
+private fun rememberNow(running: Boolean): Long {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(running) {
+        while (running) {
+            now = SystemClock.elapsedRealtime()
+            delay(100)
+        }
+    }
+    return now
+}
+
 @Composable
 private fun TimerScreen(
-    phase: Phase,
-    remainingMs: Long,
-    totalMs: Long,
+    session: Session,
     walkMinutes: Int,
     restSeconds: Int,
     onStart: () -> Unit,
@@ -147,44 +160,108 @@ private fun TimerScreen(
     onEnd: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    val now = rememberNow(session.isActive)
+    val phase = session.phase
+    val colors = MaterialTheme.colorScheme
+    val resting = phase == Phase.REST || phase == Phase.REST_DONE
+    val accent = if (resting) colors.tertiary else colors.primary
+    var confirmEnd by remember { mutableStateOf(false) }
     val listState = rememberTransformingLazyColumnState()
+
     ScreenScaffold(scrollState = listState) { padding ->
-        TransformingLazyColumn(state = listState, contentPadding = padding) {
-            item { Text(phaseLabel(phase), style = MaterialTheme.typography.titleMedium) }
+        if (session.isCounting) {
+            // The indicator observes its lambda via snapshotFlow, so it must read State, not a captured value.
+            val progress = rememberUpdatedState(session.progress(now))
+            CircularProgressIndicator(
+                progress = { progress.value },
+                modifier = Modifier.fillMaxSize().padding(2.dp),
+                colors = ProgressIndicatorDefaults.colors(
+                    indicatorColor = accent,
+                    trackColor = accent.copy(alpha = 0.2f),
+                ),
+                strokeWidth = 6.dp,
+            )
+        }
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = padding,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        ) {
+            item { Text(title(session), color = accent, style = MaterialTheme.typography.titleMedium) }
             item {
-                val big = when (phase) {
-                    Phase.IDLE -> walkMinutes * 60_000L
-                    Phase.FINISHED -> totalMs
-                    else -> remainingMs
+                val big = when {
+                    phase == Phase.IDLE -> formatTime(walkMinutes * 60_000L)
+                    session.isCounting -> formatTime(session.remainingMs(now), roundUp = true)
+                    else -> formatTime(session.totalMs(now))
                 }
-                Text(formatMs(big), style = MaterialTheme.typography.displayMedium)
+                Text(big, style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"))
             }
             item {
-                Text(
-                    text = when (phase) {
-                        Phase.IDLE -> "$walkMinutes min walk · $restSeconds sec rest"
-                        Phase.FINISHED -> "Total time"
-                        else -> "Total ${formatMs(totalMs)}"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                val sub = when {
+                    phase == Phase.IDLE -> "$walkMinutes min walk · $restSeconds sec rest"
+                    session.isCounting -> "Total ${formatTime(session.totalMs(now))}"
+                    else -> "Total · ${walks(session.walksDone)}"
+                }
+                Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             when (phase) {
                 Phase.IDLE, Phase.FINISHED -> {
                     item { WideButton("Start", onStart) }
                     item { WideButton("Settings", onSettings, outlined = true) }
                 }
-                Phase.WALK, Phase.REST -> item { WideButton("End session", onEnd, outlined = true) }
+                Phase.WALK, Phase.REST -> item { WideButton("End session", { confirmEnd = true }, outlined = true) }
                 Phase.WALK_DONE -> {
-                    item { WideButton("Rest ${restSeconds}s", onRest) }
-                    item { WideButton("End session", onEnd, outlined = true) }
+                    item {
+                        WideButton(
+                            "Rest ${restSeconds}s", onRest,
+                            containerColor = colors.tertiary, contentColor = colors.onTertiary,
+                        )
+                    }
+                    item { WideButton("End session", { confirmEnd = true }, outlined = true) }
                 }
                 Phase.REST_DONE -> {
-                    item { WideButton("Walk ${walkMinutes}m", onWalk) }
-                    item { WideButton("End session", onEnd, outlined = true) }
+                    item { WideButton("Walk ${walkMinutes} min", onWalk) }
+                    item { WideButton("End session", { confirmEnd = true }, outlined = true) }
                 }
             }
         }
+    }
+
+    AlertDialog(
+        visible = confirmEnd,
+        onDismissRequest = { confirmEnd = false },
+        title = { Text("End session?") },
+        text = { Text("Total ${formatTime(session.totalMs(now))} · ${walks(session.walksDone)}") },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(onClick = {
+                confirmEnd = false
+                onEnd()
+            })
+        },
+        dismissButton = { AlertDialogDefaults.DismissButton(onClick = { confirmEnd = false }) },
+    )
+}
+
+/** Low-power screen: no ticking, no fills. Shows the clock time the interval ends instead of a countdown. */
+@Composable
+private fun AmbientScreen(session: Session) {
+    val context = LocalContext.current
+    val sub = when {
+        session.isCounting -> {
+            val endsAt = System.currentTimeMillis() + session.remainingMs(SystemClock.elapsedRealtime())
+            val skeleton = if (DateFormat.is24HourFormat(context)) "Hms" else "hms"
+            "until ${DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), endsAt)}"
+        }
+        session.isActive -> "Raise wrist to continue"
+        else -> ""
+    }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title(session), color = Color.White, style = MaterialTheme.typography.displaySmall)
+        if (sub.isNotEmpty()) Text(sub, color = Color.LightGray, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -222,7 +299,13 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun WideButton(text: String, onClick: () -> Unit, outlined: Boolean = false) {
+private fun WideButton(
+    text: String,
+    onClick: () -> Unit,
+    outlined: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+) {
     val modifier = Modifier.fillMaxWidth()
     val label: @Composable () -> Unit = {
         Text(text, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
@@ -230,7 +313,11 @@ private fun WideButton(text: String, onClick: () -> Unit, outlined: Boolean = fa
     if (outlined) {
         OutlinedButton(onClick = onClick, modifier = modifier) { label() }
     } else {
-        Button(onClick = onClick, modifier = modifier) { label() }
+        Button(
+            onClick = onClick,
+            modifier = modifier,
+            colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor),
+        ) { label() }
     }
 }
 
@@ -240,37 +327,42 @@ private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: (
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Button(onClick = onMinus, modifier = Modifier.size(48.dp), contentPadding = PaddingValues(0.dp)) {
-            Text("−", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-        }
+        RoundButton("−", "Decrease $label", onMinus)
         Text(
             text = "$label\n$value",
             modifier = Modifier.widthIn(min = 64.dp),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyLarge,
         )
-        Button(onClick = onPlus, modifier = Modifier.size(48.dp), contentPadding = PaddingValues(0.dp)) {
-            Text("+", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-        }
+        RoundButton("+", "Increase $label", onPlus)
     }
 }
 
-private fun phaseLabel(phase: Phase): String = when (phase) {
+@Composable
+private fun RoundButton(symbol: String, description: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp).semantics { contentDescription = description },
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(symbol) }
+    }
+}
+
+private fun title(s: Session): String = when (s.phase) {
     Phase.IDLE -> "Ready"
-    Phase.WALK -> "Walk"
-    Phase.WALK_DONE -> "Walk done"
+    Phase.WALK -> "Walk ${s.walksDone + 1}"
+    Phase.WALK_DONE -> "Walk ${s.walksDone} done"
     Phase.REST -> "Rest"
     Phase.REST_DONE -> "Rest done"
     Phase.FINISHED -> "Finished"
 }
 
-// Rounds up so a countdown shows 0:01 until it truly ends, never 0:00 early.
-private fun formatMs(ms: Long): String {
-    val s = (ms + 999) / 1000
-    return "%d:%02d".format(s / 60, s % 60)
-}
+private fun walks(n: Int) = if (n == 1) "1 walk" else "$n walks"
 
-private fun vibrate(context: Context, pattern: LongArray) {
-    context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-        ?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+// roundUp: a countdown shows 0:01 until it truly ends, never 0:00 early.
+private fun formatTime(ms: Long, roundUp: Boolean = false): String {
+    val s = if (roundUp) (ms + 999) / 1000 else ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
+    else "%d:%02d".format(s / 60, s % 60)
 }

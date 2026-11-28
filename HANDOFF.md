@@ -1,90 +1,113 @@
 # Handoff: Walking Companion
 
-Wear OS app for a Galaxy Watch 5 that times interval walks: walk ~3 min, rest ~30 s, repeat.
+Wear OS app for a Galaxy Watch 5 Pro (SM-R920) that times interval walks: walk ~3 min, rest ~30 s, repeat.
 
 ## Status (2026-11-28)
 
-Working and verified end to end on the Wear OS emulator (`emulator-5554`, `sdk_gwear_arm64`). Not yet tested on the real watch.
+Feature-complete and verified end to end on the Wear OS emulator. It is installed on the real watch and launches correctly. **A real outdoor walk has not been done yet.**
 
-## Requirements (from the user)
+## Requirements (from the user) — all done
 
-1. Tap a button → walk countdown starts from 3:00.
-2. Vibrate when the walk countdown ends.
-3. Tap a button → 30 s rest countdown starts.
+1. Tap a button → walk countdown from 3:00.
+2. Vibrate when the walk ends.
+3. Tap a button → 30 s rest countdown.
 4. Vibrate when the rest ends.
 5. Choose: another walk, or end.
-6. Settings screen to change the 3 min / 30 s defaults.
-7. Total timer from the first start until the user ends the session.
+6. Settings to change the 3 min / 30 s defaults.
+7. Total timer from the first start until the session ends.
 
-All seven are implemented.
+Then the user asked for "billion-dollar polish". That added:
+
+- The timer survives screen-off, back-swipe, and leaving the app (foreground service + wake lock).
+- An Ongoing Activity walking icon on the watch face; tapping it returns to the app.
+- Ambient mode: during a session the timer stays on the dimmed screen and shows the exact end time; raising the wrist returns straight to the buttons.
+- A progress ring that empties as the interval runs. Walk is green, rest is blue.
+- Walk counter ("Walk 3", "2 walks"), plus a summary on the Finished screen.
+- A confirm dialog before ending a session.
+- Double-tap safe: a second "Rest" tap cannot restart the rest.
+- Digits stay the same width so the countdown doesn't jitter, and the ± buttons have accessibility labels.
+- Custom walking icon for the launcher, splash, notification, and watch-face icon.
+- Unit tests for all session logic.
 
 ## How to build and run
 
-There is no system JDK on this Mac (`/usr/bin/java` is Apple's stub). Use Android Studio's bundled JDK:
+There is no system JDK on this Mac. Use Android Studio's bundled one:
 
 ```bash
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+./gradlew :app:testDebugUnitTest      # 4 tests
 ./gradlew :app:assembleDebug
-~/Library/Android/sdk/platform-tools/adb -s <device> install -r app/build/outputs/apk/debug/app-debug.apk
+~/Library/Android/sdk/platform-tools/adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
-
-Or in Android Studio: pick the `app` run configuration, choose the device, then Run.
-
-Devices seen on `adb devices`:
 
 | Serial | Device |
 | --- | --- |
 | `emulator-5554` | Wear OS emulator (AVD `Wear_OS_XL_Round`, 480×480) |
-| `adb-RFATA1W3VML-…_adb-tls-connect._tcp` | Real watch, model `SM-R920` (450×450), over wireless debugging |
+| `adb-RFATA1W3VML-Er3V1y._adb-tls-connect._tcp` | Real watch SM-R920, Wear OS on Android 16 (API 36), wireless debugging |
 
 ## Code map
 
-Everything lives in one file: `app/src/main/java/com/soroushfathi/walkingcompanion/presentation/MainActivity.kt`.
+| File | What it does |
+| --- | --- |
+| `session/Session.kt` | Pure, immutable session logic: phases, transitions, remaining/total/progress. No Android code, so it is unit-tested. |
+| `session/WalkService.kt` | `WalkSession` (the one live `StateFlow<Session>`, shared by UI and service) + `WalkService` (foreground service: wake lock while counting, vibration, notification + Ongoing Activity). |
+| `presentation/MainActivity.kt` | Compose UI: timer screen, settings, ambient screen, end-confirm dialog. Also contains ambient-mode wiring. |
+| `presentation/theme/Theme.kt` | Colours: primary green = walk, tertiary blue = rest. |
+| `test/.../SessionTest.kt` | Full cycle, total timer while waiting, double taps / out-of-order actions, restart after finish. |
 
-- **`Phase` enum** — the state machine: `IDLE → WALK → WALK_DONE → REST → REST_DONE → WALK …`, and any active phase → `FINISHED` via "End session".
-- **`WearApp()`** — holds all state in `remember`. Two `LaunchedEffect`s:
-  - total timer: ticks every 200 ms while a session is active;
-  - interval countdown: keyed on `phase`. It runs for WALK/REST, vibrates, then moves to `*_DONE`.
-  - Timing uses `SystemClock.elapsedRealtime()`, so it does not drift.
-- **Settings** — stored in `SharedPreferences("walk_settings")` under keys `walk_minutes` (1–60, step 1) and `rest_seconds` (5–600, step 5). Back or swipe on the Settings screen returns to the timer (`BackHandler`).
-- **Vibration** — `VibratorManager.defaultVibrator`. Walk end = two long pulses; rest end = three short pulses. Needs the `VIBRATE` permission (in the manifest).
-- **UI** — Wear Compose Material3: `AppScaffold` → `ScreenScaffold` → `TransformingLazyColumn`, so content scrolls on round screens.
+### How a walk flows
 
-## Verified on the emulator
+1. UI tap → `WalkSession.act(context) { s, now -> s.start(...) }` updates the state and starts `WalkService`.
+2. The service collects the state. While WALK/REST runs, it holds a partial wake lock, waits until the interval ends, vibrates, and then calls `advance()` → WALK_DONE / REST_DONE. That releases the wake lock.
+3. The UI only reads the state and ticks its own clock every 100 ms to show the countdown.
+4. End → FINISHED → the service removes its notification and stops itself.
 
-Settings set to 1 min / 5 s for a fast run:
+### Decisions worth knowing
 
-- Settings: the steppers change values; Back returns to the timer; values persist.
-- Start → countdown runs → **screen turned off mid-walk** → walk-end vibration still fired (confirmed in `dumpsys vibrator_manager`).
-- Reopening the app restored the session ("Walk done", total 1:49).
-- Rest → rest-end vibration fired → "Walk 1m" → "End session" → "Finished", total 2:10.
+- **Timestamps:** everything uses `SystemClock.elapsedRealtime()`, so the timer doesn't drift and ignores clock changes.
+- **Wake lock only while counting.** Without it, the CPU sleeps with the screen off and the vibration arrives late. Cost: CPU awake ~3 min per walk interval.
+- **Vibration uses `USAGE_ALARM`,** so the cue comes through like a timer alarm.
+  - Walk end = two long pulses.
+  - Rest end = three short pulses.
+- **Foreground service type is `specialUse`.** `health` would require an Activity Recognition permission the app doesn't use. If this ever goes to the Play Store, Google reviews the special-use reason (written in the manifest).
+- **Ambient mode is on only during a session.** If the screen dims with no session, the activity calls `finish()`, so the watch face comes back as usual.
+- **Notification permission** is requested on the first Start. If it's denied, the timer still works; only the watch-face icon/notification is hidden.
 
-## Known limitations
+## Verified
 
-1. **After the screen turns off, the watch returns to the watch face.** The timer keeps running and vibrates, but you reopen the app from the launcher to tap Rest/Walk. The fix is the Wear OS *Ongoing Activity* API plus a foreground service: it adds a tap-to-return icon on the watch face and protects the timer from being killed. Estimate: about 1–2 hours.
-2. **Swiping right (back) on the timer screen closes the app and loses the session.** This is standard Wear behavior. The foreground-service fix above would solve it too.
-3. **State lives only in memory.** If the OS kills the process during a long walk, the session is lost. This is unlikely for short walks but possible.
-4. **No automated tests.** Verification so far is manual, on the emulator.
+On the emulator, with settings at 1 min / 5 s:
 
-## Cleanup done in this session
+- **Settings:** values persist, and Back returns to the timer.
+- **Notification permission:** the prompt appears on the first Start.
+- **Service:** the foreground service ran and the wake lock was held (`dumpsys`).
+- **Progress ring:** it empties correctly (pixel-sampled).
+- **Screen off mid-walk:** the dimmed screen showed "Walk 1 · until 6:05:18 PM". The vibration fired on time, and waking went straight to "Walk 1 done" with the Rest button.
+- **Back-swipe during rest:** the session survived. The rest vibration fired, the walking icon showed on the watch face, and tapping it returned to "Rest done".
+- **End:** the confirm dialog appeared. On confirm: Finished screen; the service, notification and wake lock were all gone.
+- **Idle + screen off:** it returns to the watch face.
+- **Real watch:** installed, launched, and the layout looks right.
 
-- Removed the template's example Tile (`MainTileService`) and Complication (`MainComplicationService`), along with their manifest entries, `tile_preview.png`, `lint.xml`, and unused dependencies (tiles, protolayout, complications, guava, play-services-wearable). The originals are in commit `7349d7d` if you want a tile later.
-- Deleted unused string resources.
-- `MainActivity.kt`: merged two duplicate countdown loops into one, removed the double theme wrap and the API-level check that can't trigger (minSdk is 34), and fixed the Settings list using two different scroll states. The finished screen now shows the total time and has Start/Settings buttons.
-- Stopped tracking `.idea/` (it was already in `.gitignore`).
+## Known limitations / shortcuts
+
+1. **A process kill loses the session.** State is in memory only. That is unlikely while the foreground service runs. Fix if it ever happens: persist `Session` to SharedPreferences (it is a small data class).
+2. **No burn-in pixel shifting in ambient.** The ambient text is small and changes every interval.
+3. **UI strings are hard-coded English,** not in `strings.xml`.
+4. **No reminder if a walk-end vibration is missed.** The app waits silently on "Walk done".
+5. **Debug build only;** no release signing is set up.
 
 ## Chat history summary
 
-1. Installed Claude Code plugins: `ponytail`, `mattpocock-skills`, `i-have-adhd` (the last one from the `ayghri/i-have-adhd` marketplace; enable it with `/i-have-adhd`, or always-on with `touch ~/.claude/.i-have-adhd-always`).
-2. Built the timer from the Android Studio Wear OS template.
-3. The first version had two bugs the user caught: a missing `setContent` import (it didn't compile), and the Settings button was never shown. Both were fixed once the build was run with Android Studio's JDK.
-4. Set up git and made the first commit (`7349d7d`); the user then ignored `.idea` (`9059997`).
-5. This cleanup pass: the template was removed, and the code was simplified and tested end to end on the emulator.
+1. Installed Claude Code plugins: `ponytail`, `mattpocock-skills`, `i-have-adhd` (from the `ayghri/i-have-adhd` marketplace; turn on with `/i-have-adhd`).
+2. Built the first timer from the Wear OS template. The user caught two bugs:
+   - a missing `setContent` import;
+   - a Settings button that was never shown.
+
+   Both were fixed after building with Android Studio's JDK.
+3. Git set up: `7349d7d` first version; the user added `.idea` to `.gitignore` (`9059997`).
+4. Cleanup (`e6600a6`): removed the template tile/complication and unused dependencies, simplified the code, added the first version of this file.
+5. Polish pass (this commit): foreground service, Ongoing Activity, ambient mode, progress ring, theme, icon, confirm dialog, unit tests, real-watch install.
+   - Bug found and fixed along the way: Wear M3's `CircularProgressIndicator` watches its `progress` lambda via `snapshotFlow`. A lambda that captures plain values never updates, so the ring stayed full; it must read a `State` (see the comment in `TimerScreen`).
 
 ## Next step
 
-Install on the real watch and do one real walk:
-
-```bash
-~/Library/Android/sdk/platform-tools/adb -s adb-RFATA1W3VML-Er3V1y._adb-tls-connect._tcp install -r app/build/outputs/apk/debug/app-debug.apk
-```
+Go for one real walk with the watch and check that both vibrations are strong enough to notice while walking.
