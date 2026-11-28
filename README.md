@@ -2,11 +2,15 @@
 
 An interval-walking timer for Wear OS. Walk for a few minutes, rest briefly, repeat. Your watch buzzes when each walk or rest ends, so you never have to look at it.
 
-Built for and tested on a Galaxy Watch 5 Pro.
+Built for and tested on a Galaxy Watch 5 Pro. **[Download the latest release](https://github.com/s3000-f/Walking-Companion/releases/latest)**
 
-| Ready | Walking | Resting | Screen dimmed | Ending | Summary | History |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| ![Ready](docs/screenshots/ready.png) | ![Walking](docs/screenshots/walk.png) | ![Resting](docs/screenshots/rest.png) | ![Ambient](docs/screenshots/ambient.png) | ![End confirmation](docs/screenshots/end.png) | ![Summary with heart-rate graph](docs/screenshots/summary.png) | ![History](docs/screenshots/history.png) |
+| Ready | Walking | Resting | Screen dimmed |
+| :---: | :---: | :---: | :---: |
+| ![Ready screen with Start, History and Settings](docs/screenshots/ready.png) | ![Walk countdown with progress ring, heart rate and steps](docs/screenshots/walk.png) | ![Rest countdown in blue](docs/screenshots/rest.png) | ![Dimmed always-on screen showing when the walk ends](docs/screenshots/ambient.png) |
+| **Ending** | **Summary** | **History** | **Settings** |
+| ![End session confirmation](docs/screenshots/end.png) | ![Summary with heart-rate graph and stats](docs/screenshots/summary.png) | ![List of past sessions](docs/screenshots/history.png) | ![Walk and rest length, heart rate & steps switch](docs/screenshots/settings.png) |
+
+<sub>Screenshots from the Wear OS emulator. Heart rate and steps there are simulated, which is why the graph is a sawtooth.</sub>
 
 ## Features
 
@@ -16,11 +20,13 @@ Built for and tested on a Galaxy Watch 5 Pro.
   - end of rest: three shorter pulses.
 - **Reminder buzz:** if you miss the cue, it repeats every 20 seconds until you tap (up to about 3.5 minutes).
 - **Total timer:** counts from your first walk until you end the session. The summary also shows how many walks you completed.
-- **Heart rate & steps (optional):** see your live heart rate and step count while walking. At the end you get:
+- **Heart rate & steps (on by default):** see your live heart rate and step count while walking. At the end you get:
   - a heart-rate graph for the whole session, with rests shaded;
   - heart rate min / avg / max;
   - total steps;
-  - steps per walk: min / avg / max over your completed walks. The data comes straight from the watch's sensors via Wear OS Health Services. Turn it off in Settings for the simple timer.
+  - steps per walk: min / avg / max over your completed walks.
+
+  The data comes straight from the watch's sensors via Wear OS Health Services. Turn it off in Settings for the simple timer.
 - **Works with the screen off:** the timer keeps running and buzzes on time while your arm is down. Swiping away or leaving the app doesn't stop it either.
 - **Always-on display:** while the screen is dimmed, it shows the exact time the current interval ends. Raise your wrist and the buttons are right there.
 - **Watch face shortcut:** during a session, a walking icon on the watch face takes you back to the app.
@@ -32,6 +38,17 @@ Built for and tested on a Galaxy Watch 5 Pro.
 - **No accidental endings:** ending a session asks for confirmation.
 - **Standalone:** no phone app, no account, no internet, no data leaves the watch.
 
+## Installing
+
+1. Download `WalkingCompanion-<version>.apk` from the [latest release](https://github.com/s3000-f/Walking-Companion/releases/latest).
+2. On the watch, turn on **Settings → Developer options → Wireless debugging**. Pair it with your computer using `adb pair`, using the pairing code the watch shows.
+3. Install:
+   ```bash
+   adb install WalkingCompanion-<version>.apk
+   ```
+
+The app stays installed permanently; you can turn wireless debugging off again afterwards. Requires Wear OS 4 or later (API 34+).
+
 ## Using it
 
 1. Open **Walking Companion** and tap **Start**. The first time, the watch asks for a few permissions:
@@ -41,7 +58,8 @@ Built for and tested on a Galaxy Watch 5 Pro.
    The timer works even if you deny all of them.
 2. Walk. When the watch buzzes twice, tap **Rest**.
 3. When it buzzes three times, tap **Walk** to go again, or **End session** to finish.
-4. To change the walk or rest length, tap **Settings** on the start screen.
+4. When you end a session you'll see its summary. Every session is also saved: tap **History** on the start screen to see past sessions.
+5. To change the walk or rest length, or switch heart rate & steps off, tap **Settings** on the start screen.
 
 ## Building
 
@@ -108,7 +126,7 @@ A release build is signed with your own key, which lets you update the app later
 - **`WalkService`** is a foreground service. While a countdown runs, it holds a partial wake lock so the CPU can't sleep through the end of an interval. It vibrates, advances the session, and repeats the cue until you respond. It stops itself when the session ends.
 - **`HealthTracker`** runs a Health Services *walking* exercise only when heart rate & steps is on. It streams the data into a pure `Health` value that's unit-tested like `Session`. Each step reading carries its own timestamp, and the session keeps a timeline of every walk and rest. So steps are credited to the right walk even when the watch delivers them late with the screen off. If sensors or permissions are unavailable, the session quietly continues as a plain timer.
 - **`SessionStore`** keeps history as small JSON files in the app's private storage, one per session (about 10 KB per hour of walking). Each session is turned into a compact `SessionRecord` with times relative to its start. The live session is saved too, and restored if the app is killed. A reboot mid-session is detected and that session is dropped, because its timestamps no longer mean anything.
-- **`MainActivity`** draws the UI with Wear Compose Material 3. It switches to a low-power layout in ambient mode.
+- **`MainActivity`** draws the UI with Wear Compose Material 3: timer, settings, summary, history and detail screens. It switches to a low-power layout in ambient mode.
 - All timing uses `SystemClock.elapsedRealtime()`, so it doesn't drift and isn't affected by clock changes.
 
 ## Project layout
@@ -121,9 +139,10 @@ app/src/main/java/com/soroushfathi/walkingcompanion/
 │   ├── History.kt         # SessionRecord, live snapshot, JSON storage
 │   └── WalkService.kt     # foreground service, vibration, ongoing activity
 └── presentation/
-    ├── MainActivity.kt    # timer, settings, ambient screens
+    ├── MainActivity.kt    # timer, summary, history, settings, ambient screens
     └── theme/Theme.kt     # green = walk, blue = rest
-app/src/test/.../SessionTest.kt   # unit tests for the session logic
+app/src/test/.../SessionTest.kt   # unit tests: session, health stats, steps per walk
+app/src/test/.../HistoryTest.kt   # unit tests: saved records, JSON, reboot detection
 HANDOFF.md                        # detailed dev notes, decisions, test log
 ```
 
@@ -134,7 +153,6 @@ HANDOFF.md                        # detailed dev notes, decisions, test log
 - The on-screen text is English only.
 - Walks tracked with heart rate & steps don't appear in Samsung Health's history.
 - Heart rate & steps don't run alongside another app's workout, so don't start one in Samsung Health at the same time.
-- There is no release signing setup; it builds debug APKs only.
 
 See [HANDOFF.md](HANDOFF.md) for design decisions, verification steps and next steps.
 
