@@ -58,7 +58,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ### How a walk flows
 
 1. UI tap → `WalkSession.act(context) { s, now -> s.start(...) }` updates the state and starts `WalkService`.
-2. The service collects the state. While WALK/REST runs, it holds a partial wake lock, waits until the interval ends, vibrates, and then calls `advance()` → WALK_DONE / REST_DONE. That releases the wake lock.
+2. The service collects the state. While WALK/REST runs, it holds a partial wake lock, waits until the interval ends, vibrates, and then calls `advance()` → WALK_DONE / REST_DONE. While waiting for a tap it repeats the buzz every 20 s (max 10), then releases the wake lock. Any tap cancels the reminders, because `collectLatest` restarts on the new state.
 3. The UI only reads the state and ticks its own clock every 100 ms to show the countdown.
 4. End → FINISHED → the service removes its notification and stops itself.
 
@@ -66,9 +66,11 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 
 - **Timestamps:** everything uses `SystemClock.elapsedRealtime()`, so the timer doesn't drift and ignores clock changes.
 - **Wake lock only while counting.** Without it, the CPU sleeps with the screen off and the vibration arrives late. Cost: CPU awake ~3 min per walk interval.
-- **Vibration uses `USAGE_ALARM`,** so the cue comes through like a timer alarm.
-  - Walk end = two long pulses.
-  - Rest end = three short pulses.
+- **Vibration uses `USAGE_ALARM` at full strength,** so the cue comes through like a timer alarm.
+  - Walk end = two 800 ms pulses.
+  - Rest end = three 400 ms pulses.
+  - The first version (500 ms / 150 ms) was too short to notice on the real watch.
+- **Reminder buzz:** while waiting on "Walk done" / "Rest done", the same cue repeats every 20 s, up to 10 times (~3.5 min), then stops to save battery. Tuning: `REMINDER_EVERY_MS` / `REMINDER_COUNT` in `WalkService.kt`.
 - **Foreground service type is `specialUse`.** `health` would require an Activity Recognition permission the app doesn't use. If this ever goes to the Play Store, Google reviews the special-use reason (written in the manifest).
 - **Ambient mode is on only during a session.** If the screen dims with no session, the activity calls `finish()`, so the watch face comes back as usual.
 - **Notification permission** is requested on the first Start. If it's denied, the timer still works; only the watch-face icon/notification is hidden.
@@ -92,8 +94,7 @@ On the emulator, with settings at 1 min / 5 s:
 1. **A process kill loses the session.** State is in memory only. That is unlikely while the foreground service runs. Fix if it ever happens: persist `Session` to SharedPreferences (it is a small data class).
 2. **No burn-in pixel shifting in ambient.** The ambient text is small and changes every interval.
 3. **UI strings are hard-coded English,** not in `strings.xml`.
-4. **No reminder if a walk-end vibration is missed.** The app waits silently on "Walk done".
-5. **Debug build only;** no release signing is set up.
+4. **Debug build only;** no release signing is set up.
 
 ## Chat history summary
 
@@ -108,6 +109,8 @@ On the emulator, with settings at 1 min / 5 s:
 5. Polish pass (this commit): foreground service, Ongoing Activity, ambient mode, progress ring, theme, icon, confirm dialog, unit tests, real-watch install.
    - Bug found and fixed along the way: Wear M3's `CircularProgressIndicator` watches its `progress` lambda via `snapshotFlow`. A lambda that captures plain values never updates, so the ring stayed full; it must read a `State` (see the comment in `TimerScreen`).
 
+6. User tested on the real watch: vibrations worked but felt short. Made them longer and full strength, and added the repeating reminder buzz. Verified on the emulator: reminders every 20 s, they stop the moment Rest is tapped, and the rest reminders follow the same rule.
+
 ## Next step
 
-Go for one real walk with the watch and check that both vibrations are strong enough to notice while walking.
+Do another real walk and check that the longer buzzes are noticeable and that the 20 s reminder interval feels right.

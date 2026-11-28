@@ -49,14 +49,20 @@ object WalkSession {
     internal fun advance() = _state.update { it.advance(SystemClock.elapsedRealtime()) }
 }
 
-private val WALK_END_PATTERN = longArrayOf(0, 500, 200, 500) // two long pulses
-private val REST_END_PATTERN = longArrayOf(0, 150, 120, 150, 120, 150) // three short pulses
+// Off/on timings in ms. Tuned on a Galaxy Watch 5 Pro: the first version (500 ms / 150 ms pulses) was too short to notice while walking.
+private val WALK_END_PATTERN = longArrayOf(0, 800, 250, 800) // two long pulses
+private val REST_END_PATTERN = longArrayOf(0, 400, 200, 400, 200, 400) // three shorter pulses
+
+// Repeat the cue while waiting for a tap, then stop so a forgotten session doesn't drain the battery.
+private const val REMINDER_EVERY_MS = 20_000L
+private const val REMINDER_COUNT = 10 // ~3.5 min of reminders
 private const val CHANNEL_ID = "walk_session"
 private const val NOTIFICATION_ID = 1
 
 /**
  * Keeps the countdown alive with the screen off: foreground service + partial wake lock
- * (only while a countdown runs), vibrates at each interval end, and shows a Wear OS
+ * (while counting, and during the reminder buzzes), vibrates at each interval end and repeats
+ * the cue until the user taps, and shows a Wear OS
  * Ongoing Activity so the user can tap back into the app from the watch face.
  */
 class WalkService : Service() {
@@ -81,16 +87,23 @@ class WalkService : Service() {
                     return@collectLatest
                 }
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(s))
-                if (!s.isCounting) {
-                    if (wakeLock.isHeld) wakeLock.release()
-                    return@collectLatest
+                val pattern = if (s.phase == Phase.WALK || s.phase == Phase.WALK_DONE) WALK_END_PATTERN else REST_END_PATTERN
+                // Wake lock: without it the CPU sleeps with the screen off and the vibration comes late.
+                // collectLatest cancels the waiting below as soon as the user taps (new state).
+                if (s.isCounting) {
+                    val remaining = s.remainingMs(SystemClock.elapsedRealtime())
+                    wakeLock.acquire(remaining + 10_000)
+                    delay(remaining)
+                    vibrate(pattern)
+                    WalkSession.advance() // emits *_DONE, which starts the reminders below
+                } else {
+                    wakeLock.acquire(REMINDER_EVERY_MS * REMINDER_COUNT + 10_000)
+                    repeat(REMINDER_COUNT) {
+                        delay(REMINDER_EVERY_MS)
+                        vibrate(pattern)
+                    }
+                    wakeLock.release()
                 }
-                val remaining = s.remainingMs(SystemClock.elapsedRealtime())
-                // Without this the CPU sleeps with the screen off and the vibration comes late.
-                wakeLock.acquire(remaining + 10_000)
-                delay(remaining)
-                vibrate(if (s.phase == Phase.WALK) WALK_END_PATTERN else REST_END_PATTERN)
-                WalkSession.advance() // emits the *_DONE state, which releases the wake lock
             }
         }
     }
@@ -113,7 +126,8 @@ class WalkService : Service() {
     private fun vibrate(pattern: LongArray) {
         // USAGE_ALARM: the user asked for this cue, so it should come through like a timer alarm.
         getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(
-            VibrationEffect.createWaveform(pattern, -1),
+            // Full amplitude on every "on" segment (odd indexes); off segments stay 0.
+            VibrationEffect.createWaveform(pattern, IntArray(pattern.size) { if (it % 2 == 1) 255 else 0 }, -1),
             VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM),
         )
     }
