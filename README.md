@@ -143,7 +143,6 @@ app/src/main/java/com/soroushfathi/walkingcompanion/
     └── theme/Theme.kt     # green = walk, blue = rest
 app/src/test/.../SessionTest.kt   # unit tests: session, health stats, steps per walk
 app/src/test/.../HistoryTest.kt   # unit tests: saved records, JSON, reboot detection
-HANDOFF.md                        # detailed dev notes, decisions, test log
 ```
 
 ## Known limitations
@@ -153,8 +152,6 @@ HANDOFF.md                        # detailed dev notes, decisions, test log
 - The on-screen text is English only.
 - Walks tracked with heart rate & steps don't appear in Samsung Health's history.
 - Heart rate & steps don't run alongside another app's workout, so don't start one in Samsung Health at the same time.
-
-See [HANDOFF.md](HANDOFF.md) for design decisions, verification steps and next steps.
 
 ## License
 

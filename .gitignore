@@ -17,3 +17,7 @@ local.properties
 # Signing keys must never be committed
 *.jks
 *.keystore
+
+# Local working notes for development sessions (not published)
+HANDOFF.md
+SESSION-HANDOFF.md
