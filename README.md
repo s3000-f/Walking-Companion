@@ -4,9 +4,9 @@ An interval-walking timer for Wear OS. Walk for a few minutes, rest briefly, rep
 
 Built for and tested on a Galaxy Watch 5 Pro.
 
-| Ready | Walking | Resting | Screen dimmed | Ending | Summary |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| ![Ready](docs/screenshots/ready.png) | ![Walking](docs/screenshots/walk.png) | ![Resting](docs/screenshots/rest.png) | ![Ambient](docs/screenshots/ambient.png) | ![End confirmation](docs/screenshots/end.png) | ![Summary with heart-rate graph](docs/screenshots/summary.png) |
+| Ready | Walking | Resting | Screen dimmed | Ending | Summary | History |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| ![Ready](docs/screenshots/ready.png) | ![Walking](docs/screenshots/walk.png) | ![Resting](docs/screenshots/rest.png) | ![Ambient](docs/screenshots/ambient.png) | ![End confirmation](docs/screenshots/end.png) | ![Summary with heart-rate graph](docs/screenshots/summary.png) | ![History](docs/screenshots/history.png) |
 
 ## Features
 
@@ -24,6 +24,10 @@ Built for and tested on a Galaxy Watch 5 Pro.
 - **Works with the screen off:** the timer keeps running and buzzes on time while your arm is down. Swiping away or leaving the app doesn't stop it either.
 - **Always-on display:** while the screen is dimmed, it shows the exact time the current interval ends. Raise your wrist and the buttons are right there.
 - **Watch face shortcut:** during a session, a walking icon on the watch face takes you back to the app.
+- **History:** every finished session is saved on the watch.
+  - Open **History** to see past sessions by date; tap one for its full summary and graph.
+  - Delete a session with a long-press in the list, or the button on its page.
+- **Survives being killed:** a session in progress is saved as you go. If Android kills the app mid-walk, it comes back by itself within seconds and picks up where it left off.
 - **Settings:** walk length (1–60 min), rest length (5–600 s), and the heart rate & steps switch. They're remembered.
 - **No accidental endings:** ending a session asks for confirmation.
 - **Standalone:** no phone app, no account, no internet, no data leaves the watch.
@@ -79,6 +83,7 @@ To install on a real watch, turn on **Developer options → Wireless debugging**
 - **`Session`** is an immutable value that holds the phase and timestamps. Every transition (`start`, `rest`, `walk`, `end`, `advance`) is a pure function, so the logic is unit-tested without Android. Repeated taps are ignored, so a double tap can't restart a rest.
 - **`WalkService`** is a foreground service. While a countdown runs, it holds a partial wake lock so the CPU can't sleep through the end of an interval. It vibrates, advances the session, and repeats the cue until you respond. It stops itself when the session ends.
 - **`HealthTracker`** runs a Health Services *walking* exercise only when heart rate & steps is on. It streams the data into a pure `Health` value that's unit-tested like `Session`. Each step reading carries its own timestamp, and the session keeps a timeline of every walk and rest. So steps are credited to the right walk even when the watch delivers them late with the screen off. If sensors or permissions are unavailable, the session quietly continues as a plain timer.
+- **`SessionStore`** keeps history as small JSON files in the app's private storage, one per session (about 10 KB per hour of walking). Each session is turned into a compact `SessionRecord` with times relative to its start. The live session is saved too, and restored if the app is killed. A reboot mid-session is detected and that session is dropped, because its timestamps no longer mean anything.
 - **`MainActivity`** draws the UI with Wear Compose Material 3. It switches to a low-power layout in ambient mode.
 - All timing uses `SystemClock.elapsedRealtime()`, so it doesn't drift and isn't affected by clock changes.
 
@@ -89,6 +94,7 @@ app/src/main/java/com/soroushfathi/walkingcompanion/
 ├── session/
 │   ├── Session.kt         # pure session + health stats, transitions
 │   ├── HealthTracker.kt   # Health Services exercise: heart rate, steps
+│   ├── History.kt         # SessionRecord, live snapshot, JSON storage
 │   └── WalkService.kt     # foreground service, vibration, ongoing activity
 └── presentation/
     ├── MainActivity.kt    # timer, settings, ambient screens
@@ -99,7 +105,8 @@ HANDOFF.md                        # detailed dev notes, decisions, test log
 
 ## Known limitations
 
-- If the OS kills the app mid-session (unlikely while the service runs), that session is lost.
+- A reboot in the middle of a session loses that session; finished ones are kept.
+- History stays on the watch: no export or phone sync yet.
 - The on-screen text is English only.
 - Walks tracked with heart rate & steps don't appear in Samsung Health's history.
 - Heart rate & steps don't run alongside another app's workout, so don't start one in Samsung Health at the same time.
@@ -124,5 +131,5 @@ All code, artwork and the app icon in this repository are original work by the a
 
 These tools carry their own Apache 2.0 licence, which allows any use and does not change the terms above:
 
-- **Libraries (not stored in this repo):** the app is built with Kotlin, AndroidX and Jetpack Compose for Wear OS. Gradle downloads them at build time.
+- **Libraries (not stored in this repo):** the app is built with Kotlin, kotlinx.serialization, AndroidX and Jetpack Compose for Wear OS. Gradle downloads them at build time.
 - **Gradle wrapper (stored in this repo):** `gradlew`, `gradlew.bat` and `gradle/wrapper/`. It's standard build tooling from the Gradle project.

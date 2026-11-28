@@ -80,11 +80,16 @@ import com.soroushfathi.walkingcompanion.session.healthPermissions
 import com.soroushfathi.walkingcompanion.session.isGranted
 import com.soroushfathi.walkingcompanion.session.stats
 import kotlinx.coroutines.delay
+import com.soroushfathi.walkingcompanion.session.SessionRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private const val KEY_WALK = "walk_minutes"
 private const val KEY_REST = "rest_seconds"
 private const val KEY_HEALTH = "health_enabled"
+
+private enum class Screen { TIMER, SETTINGS, HISTORY, DETAIL }
 
 class MainActivity : ComponentActivity() {
     private var ambient by mutableStateOf(false)
@@ -92,6 +97,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Restores a session the app was killed in the middle of, and restarts its timer service.
+        WalkSession.init(this)
+        if (WalkSession.state.value.isActive) WalkSession.act(this) { s, _ -> s }
         // Ambient support keeps the timer on screen (dimmed) instead of dropping to the watch face.
         lifecycle.addObserver(
             AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
@@ -117,9 +125,11 @@ private fun WalkApp(ambient: Boolean) {
     var walkMinutes by remember { mutableIntStateOf(prefs.getInt(KEY_WALK, 3)) }
     var restSeconds by remember { mutableIntStateOf(prefs.getInt(KEY_REST, 30)) }
     var healthEnabled by remember { mutableStateOf(prefs.getBoolean(KEY_HEALTH, true)) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var screen by rememberSaveable { mutableStateOf(Screen.TIMER) }
+    var detail by remember { mutableStateOf<SessionRecord?>(null) }
     val session by WalkSession.state.collectAsState()
     val health by WalkSession.health.collectAsState()
+    val lastRecord by WalkSession.lastRecord.collectAsState()
 
     // Health mode needs at least one sensor permission; if all are denied the session runs in simple mode.
     fun startSession() {
@@ -132,11 +142,21 @@ private fun WalkApp(ambient: Boolean) {
         startSession()
     }
 
-    BackHandler(enabled = showSettings && !ambient) { showSettings = false }
+    BackHandler(enabled = screen != Screen.TIMER && !ambient) {
+        screen = if (screen == Screen.DETAIL) Screen.HISTORY else Screen.TIMER
+    }
 
     when {
         ambient -> AmbientScreen(session)
-        showSettings -> SettingsScreen(
+        screen == Screen.HISTORY -> HistoryScreen(onOpen = { detail = it; screen = Screen.DETAIL })
+        screen == Screen.DETAIL && detail != null -> DetailScreen(
+            record = detail!!,
+            onDelete = {
+                WalkSession.delete(it.id)
+                screen = Screen.HISTORY
+            },
+        )
+        screen == Screen.SETTINGS -> SettingsScreen(
             walkMinutes = walkMinutes,
             restSeconds = restSeconds,
             onWalkChange = {
@@ -152,11 +172,12 @@ private fun WalkApp(ambient: Boolean) {
                 healthEnabled = it
                 prefs.edit().putBoolean(KEY_HEALTH, it).apply()
             },
-            onDone = { showSettings = false },
+            onDone = { screen = Screen.TIMER },
         )
         else -> TimerScreen(
             session = session,
             health = health,
+            lastRecord = lastRecord,
             walkMinutes = walkMinutes,
             restSeconds = restSeconds,
             onStart = {
@@ -167,7 +188,8 @@ private fun WalkApp(ambient: Boolean) {
             onRest = { WalkSession.act(context) { s, now -> s.rest(now, restSeconds * 1_000L) } },
             onWalk = { WalkSession.act(context) { s, now -> s.walk(now, walkMinutes * 60_000L) } },
             onEnd = { WalkSession.act(context) { s, now -> s.end(now) } },
-            onSettings = { showSettings = true },
+            onSettings = { screen = Screen.SETTINGS },
+            onHistory = { screen = Screen.HISTORY },
         )
     }
 }
@@ -189,6 +211,7 @@ private fun rememberNow(running: Boolean): Long {
 private fun TimerScreen(
     session: Session,
     health: Health,
+    lastRecord: SessionRecord?,
     walkMinutes: Int,
     restSeconds: Int,
     onStart: () -> Unit,
@@ -196,6 +219,7 @@ private fun TimerScreen(
     onWalk: () -> Unit,
     onEnd: () -> Unit,
     onSettings: () -> Unit,
+    onHistory: () -> Unit,
 ) {
     val now = rememberNow(session.isActive)
     val phase = session.phase
@@ -243,7 +267,7 @@ private fun TimerScreen(
             }
             if (session.tracksHealth) {
                 if (phase == Phase.FINISHED) {
-                    healthSummary(session, health)
+                    lastRecord?.let { healthSummary(it) } // the record just saved to history
                 } else {
                     item { HealthLine(heart = health.currentHeartRate(now)?.toString(), steps = health.steps) }
                 }
@@ -251,6 +275,7 @@ private fun TimerScreen(
             when (phase) {
                 Phase.IDLE, Phase.FINISHED -> {
                     item { WideButton("Start", onStart) }
+                    item { WideButton("History", onHistory, outlined = true) }
                     item { WideButton("Settings", onSettings, outlined = true) }
                 }
                 Phase.WALK, Phase.REST -> item { WideButton("End session", { confirmEnd = true }, outlined = true) }
@@ -306,18 +331,19 @@ private val CHART_LINE = Color(0xFFEE5A4F)
 private val CHART_REST = Color(0xFF3B9FE8)
 private const val CHART_GAP_MS = 30_000L // no reading for this long (watch loose): break the line
 
-/** End-of-session summary: heart-rate graph + min/avg/max, total steps, steps per walk. */
-private fun TransformingLazyColumnScope.healthSummary(session: Session, health: Health) {
+/** Session summary: heart-rate graph + min/avg/max, total steps, steps per walk. Used on Finished and in history. */
+private fun TransformingLazyColumnScope.healthSummary(r: SessionRecord) {
+    if (!r.tracksHealth) return
     item { SectionLabel("Heart rate (bpm)") }
-    if (health.hrSeries.size >= 2) item { HeartRateChart(session, health) }
+    if (r.hrSeries.size >= 2) item { HeartRateChart(r) }
     item {
-        SummaryText(health.avgHeartRate?.let { "min ${health.hrMin} · avg $it · max ${health.hrMax}" } ?: "No heart rate data")
+        SummaryText(r.hrAvg?.let { "min ${r.hrMin} · avg $it · max ${r.hrMax}" } ?: "No heart rate data")
     }
     item { SectionLabel("Steps") }
-    item { SummaryText(health.steps?.let { "${"%,d".format(it)} total" } ?: "No step data") }
+    item { SummaryText(r.steps?.let { "${"%,d".format(it)} total" } ?: "No step data") }
     item { SectionLabel("Steps per walk") }
     item {
-        val perWalk = health.stepsPerWalk(session).stats()
+        val perWalk = r.stepsPerWalk.stats()
         SummaryText(
             perWalk?.let { "min ${"%,d".format(it.min)} · avg ${"%,d".format(it.avg)} · max ${"%,d".format(it.max)}" }
                 ?: "No completed walks"
@@ -346,7 +372,9 @@ private fun SummaryText(text: String) {
  * Y labels are the session's min and max; X runs from 0:00 to the session length.
  */
 @Composable
-private fun HeartRateChart(session: Session, health: Health) {
+private fun HeartRateChart(r: SessionRecord) {
+    val hrMin = r.hrMin ?: return
+    val hrMax = r.hrMax ?: return
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val label = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
     val axisWidth = 30.dp
@@ -358,17 +386,18 @@ private fun HeartRateChart(session: Session, health: Health) {
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End,
             ) {
-                Text("${health.hrMax}", style = label, color = ink, maxLines = 1, softWrap = false)
-                Text("${health.hrMin}", style = label, color = ink, maxLines = 1, softWrap = false)
+                Text("$hrMax", style = label, color = ink, maxLines = 1, softWrap = false)
+                Text("$hrMin", style = label, color = ink, maxLines = 1, softWrap = false)
             }
             Canvas(Modifier.weight(1f).fillMaxHeight()) {
-                val span = (session.endedAt - session.startedAt).coerceAtLeast(1).toFloat()
-                fun x(t: Long) = ((t - session.startedAt) / span * size.width).coerceIn(0f, size.width)
-                val range = (health.hrMax - health.hrMin).coerceAtLeast(1).toFloat()
+                // Record times are ms from the session start.
+                val span = r.durationMs.coerceAtLeast(1).toFloat()
+                fun x(t: Long) = (t / span * size.width).coerceIn(0f, size.width)
+                val range = (hrMax - hrMin).coerceAtLeast(1).toFloat()
                 val inset = 2.dp.toPx() // keep the 2px line inside the plot at min/max
-                fun y(bpm: Int) = inset + (1f - (bpm - health.hrMin) / range) * (size.height - 2 * inset)
+                fun y(bpm: Int) = inset + (1f - (bpm - hrMin) / range) * (size.height - 2 * inset)
 
-                session.intervals.filter { !it.walk }.forEach {
+                r.rests.forEach {
                     drawRect(
                         CHART_REST.copy(alpha = 0.28f),
                         topLeft = Offset(x(it.start), 0f),
@@ -377,7 +406,7 @@ private fun HeartRateChart(session: Session, health: Health) {
                 }
                 drawLine(ink.copy(alpha = 0.35f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
 
-                val points = health.hrSeries
+                val points = r.hrSeries
                 val path = Path()
                 points.forEachIndexed { i, p ->
                     if (i == 0 || p.at - points[i - 1].at > CHART_GAP_MS) path.moveTo(x(p.at), y(p.bpm))
@@ -389,7 +418,7 @@ private fun HeartRateChart(session: Session, health: Health) {
         Row(Modifier.fillMaxWidth().padding(start = axisWidth, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("0:00", style = label, color = ink)
             Spacer(Modifier.weight(1f))
-            if (session.intervals.any { !it.walk }) {
+            if (r.rests.isNotEmpty()) {
                 Text(
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = CHART_REST)) { append("■ ") }
@@ -400,10 +429,129 @@ private fun HeartRateChart(session: Session, health: Health) {
                 )
                 Spacer(Modifier.weight(1f))
             }
-            Text(formatTime(session.endedAt - session.startedAt), style = label, color = ink)
+            Text(formatTime(r.durationMs), style = label, color = ink)
         }
     }
 }
+
+/** Past sessions, newest first. Tap to open; long-press to delete. */
+@Composable
+private fun HistoryScreen(onOpen: (SessionRecord) -> Unit) {
+    var records by remember { mutableStateOf<List<SessionRecord>?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    var toDelete by remember { mutableStateOf<SessionRecord?>(null) }
+    LaunchedEffect(reload) { records = withContext(Dispatchers.IO) { WalkSession.history() } }
+    val listState = rememberTransformingLazyColumnState()
+
+    ScreenScaffold(scrollState = listState) { padding ->
+        TransformingLazyColumn(state = listState, contentPadding = padding) {
+            item { ListHeader { Text("History") } }
+            val list = records
+            when {
+                list == null -> item { Text("Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                list.isEmpty() -> item {
+                    Text(
+                        "No sessions yet.\nFinished walks appear here.",
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> items(list.size, key = { list[it].id }) { i ->
+                    val r = list[i]
+                    Button(
+                        onClick = { onOpen(r) },
+                        onLongClick = { toDelete = r },
+                        onLongClickLabel = "Delete",
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.filledTonalButtonColors(),
+                        label = { Text(formatDate(r.startedAtWall), maxLines = 1) },
+                        secondaryLabel = { Text(recordLine(r), maxLines = 2) },
+                    )
+                }
+            }
+        }
+    }
+
+    DeleteDialog(
+        record = toDelete,
+        onConfirm = {
+            WalkSession.delete(it.id)
+            toDelete = null
+            reload++
+        },
+        onDismiss = { toDelete = null },
+    )
+}
+
+/** One past session: same summary as the Finished screen, plus Delete. */
+@Composable
+private fun DetailScreen(record: SessionRecord, onDelete: (SessionRecord) -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    val listState = rememberTransformingLazyColumnState()
+    ScreenScaffold(scrollState = listState) { padding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = padding,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        ) {
+            // Date alone in the title: date + time is too wide for the top of a round screen.
+            item { Text(formatDay(record.startedAtWall), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium) }
+            item { Text(formatTime(record.durationMs), style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum")) }
+            item {
+                Text(
+                    "${formatClock(record.startedAtWall)} · ${walks(record.walks)}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            healthSummary(record)
+            item { WideButton("Delete", { confirm = true }, outlined = true) }
+        }
+    }
+    DeleteDialog(
+        record = record.takeIf { confirm },
+        onConfirm = {
+            confirm = false
+            onDelete(it)
+        },
+        onDismiss = { confirm = false },
+    )
+}
+
+@Composable
+private fun DeleteDialog(record: SessionRecord?, onConfirm: (SessionRecord) -> Unit, onDismiss: () -> Unit) {
+    // Keep the last record while the dialog animates out, so its text doesn't vanish mid-animation.
+    var shown by remember { mutableStateOf(record) }
+    if (record != null) shown = record
+    AlertDialog(
+        visible = record != null,
+        onDismissRequest = onDismiss,
+        title = { Text("Delete session?") },
+        text = { shown?.let { Text(formatDate(it.startedAtWall), textAlign = TextAlign.Center) } },
+        confirmButton = { AlertDialogDefaults.ConfirmButton(onClick = { shown?.let(onConfirm) }) },
+        dismissButton = { AlertDialogDefaults.DismissButton(onClick = onDismiss) },
+    )
+}
+
+/** "Sat, Nov 28 · 6:52 PM" in the watch's locale and 12/24 h setting. */
+@Composable
+private fun formatDate(wallMs: Long) = "${formatDay(wallMs)} · ${formatClock(wallMs)}"
+
+/** "Sat, Nov 28" */
+private fun formatDay(wallMs: Long) =
+    DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), wallMs).toString()
+
+/** "6:52 PM" or "18:52", following the watch setting. */
+@Composable
+private fun formatClock(wallMs: Long): String =
+    DateFormat.getTimeFormat(LocalContext.current).format(java.util.Date(wallMs))
+
+/** "12:30 · 4 walks · 1,234 steps" */
+private fun recordLine(r: SessionRecord) = buildList {
+    add(formatTime(r.durationMs))
+    add(walks(r.walks))
+    r.steps?.let { add("${"%,d".format(it)} steps") }
+}.joinToString(" · ")
 
 /** Low-power screen: no ticking, no fills. Shows the clock time the interval ends instead of a countdown. */
 @Composable

@@ -1,17 +1,20 @@
 package com.soroushfathi.walkingcompanion.session
 
+import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 enum class Phase { IDLE, WALK, WALK_DONE, REST, REST_DONE, FINISHED }
 
 /** A walk or rest that has ended. [complete] is false when the session was ended mid-interval. */
+@Serializable
 data class Interval(val walk: Boolean, val start: Long, val end: Long, val complete: Boolean)
 
 /**
  * Immutable snapshot of a walking session. Pure logic, no Android, so it is unit-tested.
  * All timestamps are SystemClock.elapsedRealtime() millis.
  */
+@Serializable
 data class Session(
     val phase: Phase = Phase.IDLE,
     val startedAt: Long = 0,
@@ -70,12 +73,15 @@ data class Session(
 }
 
 /** One heart-rate point on the summary graph. */
+@Serializable
 data class HrPoint(val at: Long, val bpm: Int)
 
 /** Steps counted in the sensor's reporting window ending at [at]. */
+@Serializable
 data class StepPoint(val at: Long, val count: Long)
 
 /** Heart rate and steps for one session. Pure, like [Session]. Times are elapsedRealtime millis. */
+@Serializable
 data class Health(
     val heartRate: Int? = null,
     val heartRateAt: Long = 0,

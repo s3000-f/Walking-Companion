@@ -32,9 +32,9 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /**
- * The one live session, shared by the UI and [WalkService].
- * shortcut: in memory only; a process kill (rare while the foreground service runs) loses the session.
- * Persist to SharedPreferences if that ever happens in practice.
+ * The one live session, shared by the UI and [WalkService]. Saved to disk on every change (health data
+ * at most every 30 s) so a killed app can pick the session back up; finished sessions go to history.
+ * Call [init] from every entry point before use.
  */
 object WalkSession {
     private val _state = MutableStateFlow(Session())
@@ -43,17 +43,74 @@ object WalkSession {
     private val _health = MutableStateFlow(Health())
     val health: StateFlow<Health> = _health.asStateFlow()
 
+    /** Summary of the session that just finished, shown on the Finished screen. */
+    private val _lastRecord = MutableStateFlow<SessionRecord?>(null)
+    val lastRecord: StateFlow<SessionRecord?> = _lastRecord.asStateFlow()
+
+    private var store: SessionStore? = null
+    private var lastLiveSave = 0L
+
+    /** Opens storage once per process and restores a session that was running when the app was killed. */
+    fun init(context: Context) {
+        if (store != null) return
+        val s = SessionStore(context.applicationContext).also { store = it }
+        val snap = s.loadLive() ?: return
+        val bootNow = bootWallMs(System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        if (snap.session.isActive && sameBoot(snap.bootWallMs, bootNow)) {
+            _state.value = snap.session
+            _health.value = snap.health
+        } else {
+            s.clearLive() // finished, or from before a reboot: its timestamps no longer mean anything
+        }
+    }
+
     /** Applies a UI action and makes sure the service is running while a session is active. */
     fun act(context: Context, action: (Session, now: Long) -> Session) {
+        init(context)
         val before = _state.value
         val s = _state.updateAndGet { action(it, SystemClock.elapsedRealtime()) }
         if (s.startedAt != before.startedAt) _health.value = Health() // new session, fresh stats
         if (s.isActive) context.startForegroundService(Intent(context, WalkService::class.java))
+        persist(before, s)
     }
 
-    internal fun advance() = _state.update { it.advance(SystemClock.elapsedRealtime()) }
+    fun history(): List<SessionRecord> = store?.all().orEmpty()
 
-    internal fun updateHealth(change: (Health) -> Health) = _health.update(change)
+    fun delete(id: Long) {
+        store?.delete(id)
+        if (_lastRecord.value?.id == id) _lastRecord.value = null
+    }
+
+    internal fun advance() {
+        val before = _state.value
+        persist(before, _state.updateAndGet { it.advance(SystemClock.elapsedRealtime()) })
+    }
+
+    internal fun updateHealth(change: (Health) -> Health) {
+        _health.update(change)
+        // Health ticks ~1/s; writing that often would wear the flash for little gain.
+        if (SystemClock.elapsedRealtime() - lastLiveSave >= 30_000) saveLive()
+    }
+
+    private fun persist(before: Session, after: Session) {
+        val store = store ?: return
+        when {
+            before.isActive && after.phase == Phase.FINISHED -> {
+                val record = SessionRecord.from(after, _health.value, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+                store.save(record)
+                store.clearLive()
+                _lastRecord.value = record
+            }
+            after.isActive -> saveLive()
+        }
+    }
+
+    private fun saveLive() {
+        val store = store ?: return
+        val now = SystemClock.elapsedRealtime()
+        lastLiveSave = now
+        store.saveLive(LiveSnapshot(_state.value, _health.value, bootWallMs(System.currentTimeMillis(), now)))
+    }
 }
 
 // Off/on timings in ms. Tuned on a Galaxy Watch 5 Pro: the first version (500 ms / 150 ms pulses) was too short to notice while walking.
@@ -82,6 +139,7 @@ class WalkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        WalkSession.init(this) // after a kill + sticky restart this restores the session
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WalkingCompanion:interval")
             .apply { setReferenceCounted(false) }
@@ -127,12 +185,19 @@ class WalkService : Service() {
         val s = WalkSession.state.value
         // "health" type is required for sensor access in the background; only valid once the
         // permissions are granted, which the UI guarantees before it sets tracksHealth.
-        startForeground(
-            NOTIFICATION_ID,
-            notification(s),
-            if (s.tracksHealth) ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+        // After a system restart (sticky) Android may refuse a foreground start from the background:
+        // fall back to the plain type, and if even that fails, stop. The saved session is restored
+        // the next time the app is opened.
+        val types = listOfNotNull(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH.takeIf { s.tracksHealth },
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
-        return START_NOT_STICKY
+        val started = types.any { type ->
+            runCatching { startForeground(NOTIFICATION_ID, notification(s), type) }.isSuccess
+        }
+        if (!started) stopSelf()
+        // Sticky: if Android kills the app mid-walk, it restarts this service, which restores the session.
+        return START_STICKY
     }
 
     override fun onDestroy() {

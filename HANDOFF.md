@@ -35,7 +35,7 @@ There is no system JDK on this Mac. Use Android Studio's bundled one:
 
 ```bash
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-./gradlew :app:testDebugUnitTest      # 10 tests
+./gradlew :app:testDebugUnitTest      # 15 tests
 ./gradlew :app:assembleDebug
 ~/Library/Android/sdk/platform-tools/adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -51,6 +51,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 | --- | --- |
 | `session/Session.kt` | Pure, immutable session logic: phases, transitions, remaining/total/progress. No Android code, so it is unit-tested. |
 | `session/HealthTracker.kt` | Optional heart rate & steps: Health Services `ExerciseClient` walking exercise → `WalkSession.health`. Permission helpers (`heartRatePermission()` picks `health.READ_HEART_RATE` on API 36+, `BODY_SENSORS` before). |
+| `session/History.kt` | `SessionRecord` (compact, start-relative), `LiveSnapshot` + reboot check, `SessionStore` (JSON files in `filesDir/history/`, live session in `filesDir/live.json`, atomic writes). |
 | `session/WalkService.kt` | `WalkSession` (the one live `StateFlow<Session>`, shared by UI and service) + `WalkService` (foreground service: wake lock while counting, vibration, notification + Ongoing Activity). |
 | `presentation/MainActivity.kt` | Compose UI: timer screen, settings, ambient screen, end-confirm dialog. Also contains ambient-mode wiring. |
 | `presentation/theme/Theme.kt` | Colours: primary green = walk, tertiary blue = rest. |
@@ -92,7 +93,7 @@ On the emulator, with settings at 1 min / 5 s:
 
 ## Known limitations / shortcuts
 
-1. **A process kill loses the session.** State is in memory only. That is unlikely while the foreground service runs. Fix if it ever happens: persist `Session` to SharedPreferences (it is a small data class).
+1. **A reboot mid-session loses that session.** `elapsedRealtime` timestamps are meaningless after a reboot. A process kill is handled: the session is restored.
 2. **No burn-in pixel shifting in ambient.** The ambient text is small and changes every interval.
 3. **UI strings are hard-coded English,** not in `strings.xml`.
 4. **Debug build only;** no release signing is set up.
@@ -143,6 +144,18 @@ On the emulator, with settings at 1 min / 5 s:
      - Fix: store raw points.
      - A regression test now covers a steady 1/s stream across a walk boundary.
    - Unit tests: 10.
+
+10. **History + crash-safe sessions** (user picked option 1 of: on-watch history / Samsung Health via phone / CSV export).
+    - Every finished session is saved as a `SessionRecord` JSON file.
+    - The History screen lists them newest first. Tap opens the detail (same summary); long-press or Delete removes one, with a confirm dialog.
+    - The live session is saved on every state change, and health data at most every 30 s. On a kill, `START_STICKY` restarts the service, `WalkSession.init` restores the session, and missed cues fire late.
+    - Added `kotlinx.serialization` (Apache 2.0).
+    - Verified on the emulator:
+      - the record was written and `live.json` cleared;
+      - History list → detail → back → back;
+      - `kill -9` mid-walk: Android restarted it in about 12 s, the session was restored (time, steps, health type), and the walk-end buzz fired on time;
+      - long-press delete removed the file.
+    - Unit tests: 15.
 
 ## Next step
 

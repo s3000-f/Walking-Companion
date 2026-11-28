@@ -11,6 +11,7 @@ wear = "1.3.0"
 wearOngoing = "1.1.0"
 junit = "4.13.2"
 healthServices = "1.1.0"
+serialization = "1.9.0"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -28,8 +29,10 @@ core-splashscreen = { group = "androidx.core", name = "core-splashscreen", versi
 wear = { group = "androidx.wear", name = "wear", version.ref = "wear" }
 wear-ongoing = { group = "androidx.wear", name = "wear-ongoing", version.ref = "wearOngoing" }
 health-services = { group = "androidx.health", name = "health-services-client", version.ref = "healthServices" }
+serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
