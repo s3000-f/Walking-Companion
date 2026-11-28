@@ -71,6 +71,30 @@ adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 
 To install on a real watch, turn on **Developer options → Wireless debugging** on the watch and pair it with `adb pair` first.
 
+### Release builds (for daily use)
+
+A release build is signed with your own key, which lets you update the app later without losing its history. It's also optimized: about 2.4 MB instead of about 36 MB.
+
+1. Create a key once:
+   ```bash
+   keytool -genkeypair -keystore ~/.android/walking-companion-release.jks -storetype PKCS12 \
+     -alias walking-companion -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Your Name"
+   ```
+2. Add these lines to `~/.gradle/gradle.properties` (outside the repo, never committed):
+   ```properties
+   WALKING_STORE_FILE=/Users/you/.android/walking-companion-release.jks
+   WALKING_STORE_PASSWORD=...
+   WALKING_KEY_ALIAS=walking-companion
+   WALKING_KEY_PASSWORD=...
+   ```
+3. Build and install:
+   ```bash
+   ./gradlew :app:assembleRelease
+   adb -s <serial> install -r app/build/outputs/apk/release/app-release.apk
+   ```
+
+**Back up the key file and its password together.** Android only accepts updates signed with the same key. Lose it, and the only way to update is to uninstall, which deletes your history. Without these settings, release builds are left unsigned, so anyone can still clone and build.
+
 ## How it works
 
 ```

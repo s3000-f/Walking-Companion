@@ -37,6 +37,7 @@ There is no system JDK on this Mac. Use Android Studio's bundled one:
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew :app:testDebugUnitTest      # 15 tests
 ./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease      # signed if ~/.gradle/gradle.properties has the WALKING_* keys
 ~/Library/Android/sdk/platform-tools/adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -156,6 +157,19 @@ On the emulator, with settings at 1 min / 5 s:
       - `kill -9` mid-walk: Android restarted it in about 12 s, the session was restored (time, steps, health type), and the walk-end buzz fired on time;
       - long-press delete removed the file.
     - Unit tests: 15.
+
+11. **Repo on GitHub:** `git@github.com:s3000-f/Walking-Companion.git`, branch `main`.
+    - History was rewritten so every commit's author is `Soroush Fathi <8312854+s3000-f@users.noreply.github.com>`, with no Claude co-author lines. The first push used an invented noreply email that GitHub linked to a stranger's account.
+    - Licence questions were answered: PolyForm Noncommercial plus separately sold commercial licences (dual licensing) fits "free for people, paid for businesses".
+12. **Release signing.**
+    - Key: `~/.android/walking-companion-release.jks` (alias `walking-companion`, RSA 4096, valid about 27 years).
+    - Passwords are in `~/.gradle/gradle.properties` as `WALKING_*`.
+    - SHA-256 certificate fingerprint: `47:60:A8:B1:6A:0C:32:7E:58:EC:D8:0A:87:D0:85:93:50:22:01:95:32:80:4A:0A:D3:C4:B5:CA:C1:ED:8C:C6`.
+    - The release build has R8 optimization on: 2.4 MB vs 35.7 MB debug.
+    - Tested on the emulator: full session with health, summary, history (serialization survives R8), and restore after force-stop. No crashes.
+    - `*.jks` / `*.keystore` are gitignored.
+    - **The user must back up the .jks + passwords.**
+    - Watch: still has the debug build. It was disconnected when the release install was attempted. Switching from debug to release needs one uninstall, which wipes the watch's history.
 
 ## Next step
 

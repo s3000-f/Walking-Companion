@@ -19,11 +19,27 @@ android {
 
     }
 
+    // Release key lives outside the repo: paths and passwords come from ~/.gradle/gradle.properties
+    // (WALKING_STORE_FILE, WALKING_STORE_PASSWORD, WALKING_KEY_ALIAS, WALKING_KEY_PASSWORD).
+    // Without them, release builds are simply unsigned, so anyone can still clone and build.
+    val releaseStoreFile = providers.gradleProperty("WALKING_STORE_FILE").orNull
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = providers.gradleProperty("WALKING_STORE_PASSWORD").get()
+                keyAlias = providers.gradleProperty("WALKING_KEY_ALIAS").get()
+                keyPassword = providers.gradleProperty("WALKING_KEY_PASSWORD").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
             optimization {
-                enable = false
+                enable = true
             }
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
     compileOptions {
