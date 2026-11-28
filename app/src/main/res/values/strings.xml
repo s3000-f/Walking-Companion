@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Walking Companion</string>
+    <string name="hello_world">Hello, %1$s!</string>
+    <string name="tile_label">Example tile</string>
+    <string name="complication_label">Example complication</string>
+
+    <!-- Walk/Rest timer -->
+    <string name="default_walk_minutes">3</string>
+    <string name="default_rest_seconds">30</string>
+    <string name="walk_minutes">Walk: %1$d min</string>
+    <string name="rest_seconds">Rest: %1$d sec</string>
+    <string name="start_timer">Start</string>
+    <string name="restart_timer">Restart</string>
+    <string name="end_session">End session</string>
+    <string name="settings">Settings</string>
+    <string name="walk">Walk</string>
+    <string name="rest">Rest</string>
+    <string name="vibration_granted_title">Vibration</string>
+    <string name="vibration_granted_message">App needs vibration permission</string>
+</resources>
