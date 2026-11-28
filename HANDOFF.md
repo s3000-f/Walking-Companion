@@ -35,7 +35,7 @@ There is no system JDK on this Mac. Use Android Studio's bundled one:
 
 ```bash
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-./gradlew :app:testDebugUnitTest      # 4 tests
+./gradlew :app:testDebugUnitTest      # 6 tests
 ./gradlew :app:assembleDebug
 ~/Library/Android/sdk/platform-tools/adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -50,6 +50,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 | File | What it does |
 | --- | --- |
 | `session/Session.kt` | Pure, immutable session logic: phases, transitions, remaining/total/progress. No Android code, so it is unit-tested. |
+| `session/HealthTracker.kt` | Optional heart rate & steps: Health Services `ExerciseClient` walking exercise → `WalkSession.health`. Permission helpers (`heartRatePermission()` picks `health.READ_HEART_RATE` on API 36+, `BODY_SENSORS` before). |
 | `session/WalkService.kt` | `WalkSession` (the one live `StateFlow<Session>`, shared by UI and service) + `WalkService` (foreground service: wake lock while counting, vibration, notification + Ongoing Activity). |
 | `presentation/MainActivity.kt` | Compose UI: timer screen, settings, ambient screen, end-confirm dialog. Also contains ambient-mode wiring. |
 | `presentation/theme/Theme.kt` | Colours: primary green = walk, tertiary blue = rest. |
@@ -116,6 +117,14 @@ On the emulator, with settings at 1 min / 5 s:
    - Replaced the Material `directions_walk` icon (Apache 2.0) with an original stick-figure drawing, used for the launcher, splash, notification and watch-face icon. It was checked on the emulator.
    - Still Apache 2.0, and unavoidable: the AndroidX/Compose/Kotlin libraries, downloaded at build time, and the Gradle wrapper in the repo. Apache 2.0 allows any use and doesn't conflict with the licence.
 
+8. Added optional **Heart rate & steps** mode (Settings switch, default on; off = the original simple timer).
+   - Health Services `ExerciseType.WALKING` with `HEART_RATE_BPM` + `STEPS_TOTAL`, filtered by both granted permissions and watch capabilities.
+   - Permissions are requested before the session starts. If all health permissions are denied, the session runs in simple mode.
+   - `Session.tracksHealth` is fixed per session. The foreground service type is `health` in that mode, `specialUse` otherwise.
+   - UI: live "♥ 112 · 1,234 steps" (shows "--" while the sensor warms up or after 15 s without a reading). Finished screen: avg/max heart rate and total steps.
+   - Verified on the emulator with synthetic sensors: the permission prompts, live data (including with the screen off), the finished stats, and that simple mode has no health line and uses the `specialUse` type. Unit tests: 6.
+   - Not yet checked on the real watch.
+
 ## Next step
 
-Do another real walk and check that the longer buzzes are noticeable and that the 20 s reminder interval feels right.
+Do a real walk with heart rate & steps on. Compare the step count and heart rate against Samsung Health, and check that the 20 s reminder interval feels right.

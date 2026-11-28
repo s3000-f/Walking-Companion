@@ -2,7 +2,6 @@ package com.soroushfathi.walkingcompanion.presentation
 
 import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.format.DateFormat
@@ -38,7 +37,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.wear.ambient.AmbientLifecycleObserver
@@ -55,16 +57,21 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.Text
 import com.soroushfathi.walkingcompanion.presentation.theme.WalkingCompanionTheme
+import com.soroushfathi.walkingcompanion.session.Health
 import com.soroushfathi.walkingcompanion.session.Phase
 import com.soroushfathi.walkingcompanion.session.Session
 import com.soroushfathi.walkingcompanion.session.WalkSession
+import com.soroushfathi.walkingcompanion.session.healthPermissions
+import com.soroushfathi.walkingcompanion.session.isGranted
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 private const val KEY_WALK = "walk_minutes"
 private const val KEY_REST = "rest_seconds"
+private const val KEY_HEALTH = "health_enabled"
 
 class MainActivity : ComponentActivity() {
     private var ambient by mutableStateOf(false)
@@ -96,10 +103,21 @@ private fun WalkApp(ambient: Boolean) {
     val prefs = remember { context.getSharedPreferences("walk_settings", Context.MODE_PRIVATE) }
     var walkMinutes by remember { mutableIntStateOf(prefs.getInt(KEY_WALK, 3)) }
     var restSeconds by remember { mutableIntStateOf(prefs.getInt(KEY_REST, 30)) }
+    var healthEnabled by remember { mutableStateOf(prefs.getBoolean(KEY_HEALTH, true)) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val session by WalkSession.state.collectAsState()
-    // Without it the timer still works; only the notification/watch-face icon is hidden.
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val health by WalkSession.health.collectAsState()
+
+    // Health mode needs at least one sensor permission; if all are denied the session runs in simple mode.
+    fun startSession() {
+        val tracksHealth = healthEnabled && healthPermissions().any { context.isGranted(it) }
+        WalkSession.act(context) { s, now -> s.start(now, walkMinutes * 60_000L, tracksHealth) }
+    }
+    // Ask first, then start, so the service knows which sensors it may use. Denied notifications only
+    // hide the watch-face icon; the timer works either way. Already-denied requests return instantly.
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        startSession()
+    }
 
     BackHandler(enabled = showSettings && !ambient) { showSettings = false }
 
@@ -116,17 +134,22 @@ private fun WalkApp(ambient: Boolean) {
                 restSeconds = it
                 prefs.edit().putInt(KEY_REST, it).apply()
             },
+            healthEnabled = healthEnabled,
+            onHealthChange = {
+                healthEnabled = it
+                prefs.edit().putBoolean(KEY_HEALTH, it).apply()
+            },
             onDone = { showSettings = false },
         )
         else -> TimerScreen(
             session = session,
+            health = health,
             walkMinutes = walkMinutes,
             restSeconds = restSeconds,
             onStart = {
-                WalkSession.act(context) { s, now -> s.start(now, walkMinutes * 60_000L) }
-                if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+                val missing = (listOf(Manifest.permission.POST_NOTIFICATIONS) + if (healthEnabled) healthPermissions() else emptyList())
+                    .filterNot { context.isGranted(it) }
+                if (missing.isEmpty()) startSession() else permissions.launch(missing.toTypedArray())
             },
             onRest = { WalkSession.act(context) { s, now -> s.rest(now, restSeconds * 1_000L) } },
             onWalk = { WalkSession.act(context) { s, now -> s.walk(now, walkMinutes * 60_000L) } },
@@ -152,6 +175,7 @@ private fun rememberNow(running: Boolean): Long {
 @Composable
 private fun TimerScreen(
     session: Session,
+    health: Health,
     walkMinutes: Int,
     restSeconds: Int,
     onStart: () -> Unit,
@@ -204,6 +228,15 @@ private fun TimerScreen(
                 }
                 Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
+            if (session.tracksHealth) {
+                if (phase == Phase.FINISHED) {
+                    // Summary is too long for one line on a round screen: heart on one, steps on the next.
+                    item { HealthLine(heart = health.avgHeartRate?.let { "avg $it · max ${health.hrMax}" }, steps = null, showSteps = false) }
+                    item { Text(stepsText(health.steps), style = MaterialTheme.typography.bodyMedium) }
+                } else {
+                    item { HealthLine(heart = health.currentHeartRate(now)?.toString(), steps = health.steps) }
+                }
+            }
             when (phase) {
                 Phase.IDLE, Phase.FINISHED -> {
                     item { WideButton("Start", onStart) }
@@ -242,6 +275,21 @@ private fun TimerScreen(
     )
 }
 
+/** "♥ 112 · 1,234 steps". Missing values show as "--" while the sensors warm up. */
+@Composable
+private fun HealthLine(heart: String?, steps: Long?, showSteps: Boolean = true) {
+    val text = buildAnnotatedString {
+        withStyle(SpanStyle(color = HEART_RED)) { append("♥ ") }
+        append(heart ?: "--")
+        if (showSteps) append("  ·  ${stepsText(steps)}")
+    }
+    Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+}
+
+private fun stepsText(steps: Long?) = "${steps?.let { "%,d".format(it) } ?: "--"} steps"
+
+private val HEART_RED = Color(0xFFFF8A80)
+
 /** Low-power screen: no ticking, no fills. Shows the clock time the interval ends instead of a countdown. */
 @Composable
 private fun AmbientScreen(session: Session) {
@@ -271,6 +319,8 @@ private fun SettingsScreen(
     restSeconds: Int,
     onWalkChange: (Int) -> Unit,
     onRestChange: (Int) -> Unit,
+    healthEnabled: Boolean,
+    onHealthChange: (Boolean) -> Unit,
     onDone: () -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
@@ -291,6 +341,15 @@ private fun SettingsScreen(
                     value = "$restSeconds sec",
                     onMinus = { onRestChange((restSeconds - 5).coerceAtLeast(5)) },
                     onPlus = { onRestChange((restSeconds + 5).coerceAtMost(600)) },
+                )
+            }
+            item {
+                SwitchButton(
+                    checked = healthEnabled,
+                    onCheckedChange = onHealthChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Heart rate & steps") },
+                    secondaryLabel = { Text(if (healthEnabled) "Uses more battery" else "Simple timer only") },
                 )
             }
             item { WideButton("Done", onDone) }

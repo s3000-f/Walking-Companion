@@ -1,0 +1,83 @@
+package com.soroushfathi.walkingcompanion.session
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.health.services.client.ExerciseUpdateCallback
+import androidx.health.services.client.HealthServices
+import androidx.health.services.client.data.Availability
+import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.ExerciseConfig
+import androidx.health.services.client.data.ExerciseLapSummary
+import androidx.health.services.client.data.ExerciseType
+import androidx.health.services.client.data.ExerciseUpdate
+import androidx.health.services.client.getCapabilities
+import androidx.health.services.client.startExercise
+
+private const val TAG = "HealthTracker"
+
+/** Wear OS 6 (API 36) split BODY_SENSORS into granular health permissions. */
+fun heartRatePermission(): String =
+    if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS
+
+fun healthPermissions() = listOf(heartRatePermission(), Manifest.permission.ACTIVITY_RECOGNITION)
+
+fun Context.isGranted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+/**
+ * Runs a Health Services "walking" exercise for the session and streams heart rate and steps
+ * into [WalkSession.health]. Health is optional: every failure is logged and the timer keeps working.
+ */
+internal class HealthTracker(private val context: Context) {
+    private val client = HealthServices.getClient(context).exerciseClient
+    private var active = false
+
+    private val callback = object : ExerciseUpdateCallback {
+        override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
+            val heartRates = update.latestMetrics.getData(DataType.HEART_RATE_BPM)
+            val steps = update.latestMetrics.getData(DataType.STEPS_TOTAL)
+            WalkSession.updateHealth { h ->
+                var next = h
+                heartRates.forEach { next = next.withHeartRate(it.value, it.timeDurationFromBoot.toMillis()) }
+                if (steps != null) next = next.withSteps(steps.total)
+                next
+            }
+        }
+
+        override fun onRegistrationFailed(throwable: Throwable) {
+            Log.w(TAG, "Health updates unavailable", throwable)
+        }
+
+        override fun onRegistered() = Unit
+        override fun onLapSummaryReceived(lapSummary: ExerciseLapSummary) = Unit
+        override fun onAvailabilityChanged(dataType: DataType<*, *>, availability: Availability) = Unit
+    }
+
+    suspend fun start() {
+        runCatching {
+            // Only ask for what the user granted and the watch supports, or startExercise throws.
+            val wanted = buildSet<DataType<*, *>> {
+                if (context.isGranted(heartRatePermission())) add(DataType.HEART_RATE_BPM)
+                if (context.isGranted(Manifest.permission.ACTIVITY_RECOGNITION)) add(DataType.STEPS_TOTAL)
+            }.intersect(client.getCapabilities().getExerciseTypeCapabilities(ExerciseType.WALKING).supportedDataTypes)
+            if (wanted.isEmpty()) return
+            client.setUpdateCallback(callback)
+            client.startExercise(
+                ExerciseConfig(ExerciseType.WALKING, wanted, isAutoPauseAndResumeEnabled = false, isGpsEnabled = false)
+            )
+            active = true
+        }.onFailure { Log.w(TAG, "Could not start health tracking", it) }
+    }
+
+    /** Fire-and-forget so it also works from onDestroy. */
+    fun stop() {
+        if (!active) return
+        active = false
+        runCatching {
+            client.endExerciseAsync()
+            client.clearUpdateCallbackAsync(callback)
+        }.onFailure { Log.w(TAG, "Could not end health tracking", it) }
+    }
+}

@@ -47,6 +47,7 @@ dependencies {
     implementation(libs.ui.tooling.preview)
     implementation(libs.wear)
     implementation(libs.wear.ongoing)
+    implementation(libs.health.services)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.ui.test.junit4)

@@ -16,16 +16,21 @@ Built for and tested on a Galaxy Watch 5 Pro.
   - end of rest: three shorter pulses.
 - **Reminder buzz:** if you miss the cue, it repeats every 20 seconds until you tap (up to about 3.5 minutes).
 - **Total timer:** counts from your first walk until you end the session. The summary also shows how many walks you completed.
+- **Heart rate & steps (optional):** see your live heart rate and step count while walking. At the end you get total steps plus average and peak heart rate. The data comes straight from the watch's sensors via Wear OS Health Services. Turn it off in Settings for the simple timer.
 - **Works with the screen off:** the timer keeps running and buzzes on time while your arm is down. Swiping away or leaving the app doesn't stop it either.
 - **Always-on display:** while the screen is dimmed, it shows the exact time the current interval ends. Raise your wrist and the buttons are right there.
 - **Watch face shortcut:** during a session, a walking icon on the watch face takes you back to the app.
-- **Settings:** walk length (1–60 min) and rest length (5–600 s). They're remembered.
+- **Settings:** walk length (1–60 min), rest length (5–600 s), and the heart rate & steps switch. They're remembered.
 - **No accidental endings:** ending a session asks for confirmation.
 - **Standalone:** no phone app, no account, no internet, no data leaves the watch.
 
 ## Using it
 
-1. Open **Walking Companion** and tap **Start**. The first time, allow notifications so the watch-face shortcut can appear.
+1. Open **Walking Companion** and tap **Start**. The first time, the watch asks for a few permissions:
+   - **physical activity** (steps) and **heart rate**: only if heart rate & steps is on;
+   - **notifications**: for the watch-face shortcut.
+
+   The timer works even if you deny all of them.
 2. Walk. When the watch buzzes twice, tap **Rest**.
 3. When it buzzes three times, tap **Walk** to go again, or **End session** to finish.
 4. To change the walk or rest length, tap **Settings** on the start screen.
@@ -69,6 +74,7 @@ To install on a real watch, turn on **Developer options → Wireless debugging**
 
 - **`Session`** is an immutable value that holds the phase and timestamps. Every transition (`start`, `rest`, `walk`, `end`, `advance`) is a pure function, so the logic is unit-tested without Android. Repeated taps are ignored, so a double tap can't restart a rest.
 - **`WalkService`** is a foreground service. While a countdown runs, it holds a partial wake lock so the CPU can't sleep through the end of an interval. It vibrates, advances the session, and repeats the cue until you respond. It stops itself when the session ends.
+- **`HealthTracker`** runs a Health Services *walking* exercise only when heart rate & steps is on. It streams the data into a pure `Health` value that's unit-tested like `Session`. If sensors or permissions are unavailable, the session quietly continues as a plain timer.
 - **`MainActivity`** draws the UI with Wear Compose Material 3. It switches to a low-power layout in ambient mode.
 - All timing uses `SystemClock.elapsedRealtime()`, so it doesn't drift and isn't affected by clock changes.
 
@@ -77,7 +83,8 @@ To install on a real watch, turn on **Developer options → Wireless debugging**
 ```
 app/src/main/java/com/soroushfathi/walkingcompanion/
 ├── session/
-│   ├── Session.kt         # pure session state + transitions
+│   ├── Session.kt         # pure session + health stats, transitions
+│   ├── HealthTracker.kt   # Health Services exercise: heart rate, steps
 │   └── WalkService.kt     # foreground service, vibration, ongoing activity
 └── presentation/
     ├── MainActivity.kt    # timer, settings, ambient screens
@@ -90,6 +97,8 @@ HANDOFF.md                        # detailed dev notes, decisions, test log
 
 - If the OS kills the app mid-session (unlikely while the service runs), that session is lost.
 - The on-screen text is English only.
+- Walks tracked with heart rate & steps don't appear in Samsung Health's history.
+- Heart rate & steps don't run alongside another app's workout, so don't start one in Samsung Health at the same time.
 - There is no release signing setup; it builds debug APKs only.
 
 See [HANDOFF.md](HANDOFF.md) for design decisions, verification steps and next steps.

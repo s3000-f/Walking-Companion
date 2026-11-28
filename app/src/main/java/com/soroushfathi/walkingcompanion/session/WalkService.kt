@@ -40,13 +40,20 @@ object WalkSession {
     private val _state = MutableStateFlow(Session())
     val state: StateFlow<Session> = _state.asStateFlow()
 
+    private val _health = MutableStateFlow(Health())
+    val health: StateFlow<Health> = _health.asStateFlow()
+
     /** Applies a UI action and makes sure the service is running while a session is active. */
     fun act(context: Context, action: (Session, now: Long) -> Session) {
+        val before = _state.value
         val s = _state.updateAndGet { action(it, SystemClock.elapsedRealtime()) }
+        if (s.startedAt != before.startedAt) _health.value = Health() // new session, fresh stats
         if (s.isActive) context.startForegroundService(Intent(context, WalkService::class.java))
     }
 
     internal fun advance() = _state.update { it.advance(SystemClock.elapsedRealtime()) }
+
+    internal fun updateHealth(change: (Health) -> Health) = _health.update(change)
 }
 
 // Off/on timings in ms. Tuned on a Galaxy Watch 5 Pro: the first version (500 ms / 150 ms pulses) was too short to notice while walking.
@@ -68,6 +75,8 @@ private const val NOTIFICATION_ID = 1
 class WalkService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var wakeLock: PowerManager.WakeLock
+    private lateinit var health: HealthTracker
+    private var healthSessionStart = -1L // startedAt of the session we're tracking, to start only once
 
     override fun onBind(intent: Intent?) = null
 
@@ -76,15 +85,21 @@ class WalkService : Service() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WalkingCompanion:interval")
             .apply { setReferenceCounted(false) }
+        health = HealthTracker(this)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Walk session", NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
             WalkSession.state.collectLatest { s ->
                 if (!s.isActive) {
+                    health.stop()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@collectLatest
+                }
+                if (s.tracksHealth && healthSessionStart != s.startedAt) {
+                    healthSessionStart = s.startedAt
+                    scope.launch { health.start() } // separate job: a tap must not cancel it
                 }
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(s))
                 val pattern = if (s.phase == Phase.WALK || s.phase == Phase.WALK_DONE) WALK_END_PATTERN else REST_END_PATTERN
@@ -109,15 +124,19 @@ class WalkService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val s = WalkSession.state.value
+        // "health" type is required for sensor access in the background; only valid once the
+        // permissions are granted, which the UI guarantees before it sets tracksHealth.
         startForeground(
             NOTIFICATION_ID,
-            notification(WalkSession.state.value),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            notification(s),
+            if (s.tracksHealth) ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        health.stop()
         scope.cancel()
         if (wakeLock.isHeld) wakeLock.release()
         super.onDestroy()

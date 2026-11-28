@@ -2,6 +2,7 @@ package com.soroushfathi.walkingcompanion.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,5 +69,30 @@ class SessionTest {
         assertEquals(0, again.walksDone)
         assertTrue(again.isActive)
         assertEquals(0L, again.totalMs(50_000))
+    }
+
+    @Test
+    fun healthModeIsFixedPerSession() {
+        val s = Session().start(0, walk, tracksHealth = true)
+        assertTrue(s.tracksHealth)
+        assertTrue("survives transitions", s.advance(walk).rest(walk, rest).end(walk + 1).tracksHealth)
+        assertFalse("simple mode by default", Session().start(0, walk).tracksHealth)
+    }
+
+    @Test
+    fun heartRateStats() {
+        val h = Health()
+            .withHeartRate(0.0, 1_000) // no sensor lock yet: ignored
+            .withHeartRate(100.4, 2_000)
+            .withHeartRate(120.6, 3_000)
+            .withSteps(1_234)
+        assertEquals(121, h.heartRate)
+        assertEquals(2, h.hrCount)
+        assertEquals(110, h.avgHeartRate)
+        assertEquals(121, h.hrMax)
+        assertEquals(1_234L, h.steps)
+        assertEquals(121, h.currentHeartRate(3_000 + Health.STALE_MS))
+        assertNull("stale reading hidden", h.currentHeartRate(3_001 + Health.STALE_MS))
+        assertNull("no readings, no average", Health().avgHeartRate)
     }
 }
