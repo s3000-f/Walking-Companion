@@ -4,9 +4,9 @@ An interval-walking timer for Wear OS. Walk for a few minutes, rest briefly, rep
 
 Built for and tested on a Galaxy Watch 5 Pro.
 
-| Ready | Walking | Resting | Screen dimmed | Ending |
-| :---: | :---: | :---: | :---: | :---: |
-| ![Ready](docs/screenshots/ready.png) | ![Walking](docs/screenshots/walk.png) | ![Resting](docs/screenshots/rest.png) | ![Ambient](docs/screenshots/ambient.png) | ![End confirmation](docs/screenshots/end.png) |
+| Ready | Walking | Resting | Screen dimmed | Ending | Summary |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| ![Ready](docs/screenshots/ready.png) | ![Walking](docs/screenshots/walk.png) | ![Resting](docs/screenshots/rest.png) | ![Ambient](docs/screenshots/ambient.png) | ![End confirmation](docs/screenshots/end.png) | ![Summary with heart-rate graph](docs/screenshots/summary.png) |
 
 ## Features
 
@@ -16,7 +16,11 @@ Built for and tested on a Galaxy Watch 5 Pro.
   - end of rest: three shorter pulses.
 - **Reminder buzz:** if you miss the cue, it repeats every 20 seconds until you tap (up to about 3.5 minutes).
 - **Total timer:** counts from your first walk until you end the session. The summary also shows how many walks you completed.
-- **Heart rate & steps (optional):** see your live heart rate and step count while walking. At the end you get total steps plus average and peak heart rate. The data comes straight from the watch's sensors via Wear OS Health Services. Turn it off in Settings for the simple timer.
+- **Heart rate & steps (optional):** see your live heart rate and step count while walking. At the end you get:
+  - a heart-rate graph for the whole session, with rests shaded;
+  - heart rate min / avg / max;
+  - total steps;
+  - steps per walk: min / avg / max over your completed walks. The data comes straight from the watch's sensors via Wear OS Health Services. Turn it off in Settings for the simple timer.
 - **Works with the screen off:** the timer keeps running and buzzes on time while your arm is down. Swiping away or leaving the app doesn't stop it either.
 - **Always-on display:** while the screen is dimmed, it shows the exact time the current interval ends. Raise your wrist and the buttons are right there.
 - **Watch face shortcut:** during a session, a walking icon on the watch face takes you back to the app.
@@ -74,7 +78,7 @@ To install on a real watch, turn on **Developer options → Wireless debugging**
 
 - **`Session`** is an immutable value that holds the phase and timestamps. Every transition (`start`, `rest`, `walk`, `end`, `advance`) is a pure function, so the logic is unit-tested without Android. Repeated taps are ignored, so a double tap can't restart a rest.
 - **`WalkService`** is a foreground service. While a countdown runs, it holds a partial wake lock so the CPU can't sleep through the end of an interval. It vibrates, advances the session, and repeats the cue until you respond. It stops itself when the session ends.
-- **`HealthTracker`** runs a Health Services *walking* exercise only when heart rate & steps is on. It streams the data into a pure `Health` value that's unit-tested like `Session`. If sensors or permissions are unavailable, the session quietly continues as a plain timer.
+- **`HealthTracker`** runs a Health Services *walking* exercise only when heart rate & steps is on. It streams the data into a pure `Health` value that's unit-tested like `Session`. Each step reading carries its own timestamp, and the session keeps a timeline of every walk and rest. So steps are credited to the right walk even when the watch delivers them late with the screen off. If sensors or permissions are unavailable, the session quietly continues as a plain timer.
 - **`MainActivity`** draws the UI with Wear Compose Material 3. It switches to a low-power layout in ambient mode.
 - All timing uses `SystemClock.elapsedRealtime()`, so it doesn't drift and isn't affected by clock changes.
 

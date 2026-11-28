@@ -37,11 +37,13 @@ internal class HealthTracker(private val context: Context) {
     private val callback = object : ExerciseUpdateCallback {
         override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
             val heartRates = update.latestMetrics.getData(DataType.HEART_RATE_BPM)
-            val steps = update.latestMetrics.getData(DataType.STEPS_TOTAL)
+            // Per-interval step counts (not the running total) carry timestamps, so steps delivered
+            // late in a screen-off batch are still credited to the walk they happened in.
+            val steps = update.latestMetrics.getData(DataType.STEPS)
             WalkSession.updateHealth { h ->
                 var next = h
                 heartRates.forEach { next = next.withHeartRate(it.value, it.timeDurationFromBoot.toMillis()) }
-                if (steps != null) next = next.withSteps(steps.total)
+                steps.forEach { next = next.withSteps(it.value, it.endDurationFromBoot.toMillis()) }
                 next
             }
         }
@@ -60,7 +62,7 @@ internal class HealthTracker(private val context: Context) {
             // Only ask for what the user granted and the watch supports, or startExercise throws.
             val wanted = buildSet<DataType<*, *>> {
                 if (context.isGranted(heartRatePermission())) add(DataType.HEART_RATE_BPM)
-                if (context.isGranted(Manifest.permission.ACTIVITY_RECOGNITION)) add(DataType.STEPS_TOTAL)
+                if (context.isGranted(Manifest.permission.ACTIVITY_RECOGNITION)) add(DataType.STEPS)
             }.intersect(client.getCapabilities().getExerciseTypeCapabilities(ExerciseType.WALKING).supportedDataTypes)
             if (wanted.isEmpty()) return
             client.setUpdateCallback(callback)

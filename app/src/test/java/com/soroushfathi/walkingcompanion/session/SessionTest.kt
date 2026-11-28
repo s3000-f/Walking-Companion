@@ -85,14 +85,70 @@ class SessionTest {
             .withHeartRate(0.0, 1_000) // no sensor lock yet: ignored
             .withHeartRate(100.4, 2_000)
             .withHeartRate(120.6, 3_000)
-            .withSteps(1_234)
+            .withSteps(1_234, 3_000)
         assertEquals(121, h.heartRate)
         assertEquals(2, h.hrCount)
         assertEquals(110, h.avgHeartRate)
+        assertEquals(100, h.hrMin)
         assertEquals(121, h.hrMax)
         assertEquals(1_234L, h.steps)
         assertEquals(121, h.currentHeartRate(3_000 + Health.STALE_MS))
         assertNull("stale reading hidden", h.currentHeartRate(3_001 + Health.STALE_MS))
         assertNull("no readings, no average", Health().avgHeartRate)
+    }
+
+    @Test
+    fun timelineRecordsEveryIntervalIncludingCutShort() {
+        val s = Session().start(0, walk)
+            .advance(walk)                  // walk 1 complete
+            .rest(walk, rest).advance(walk + rest)
+            .walk(walk + rest, walk)
+            .end(walk + rest + 60_000)      // walk 2 cut short
+        assertEquals(
+            listOf(
+                Interval(walk = true, start = 0, end = walk, complete = true),
+                Interval(walk = false, start = walk, end = walk + rest, complete = true),
+                Interval(walk = true, start = walk + rest, end = walk + rest + 60_000, complete = false),
+            ),
+            s.intervals,
+        )
+        assertEquals("partial walk not counted", 1, s.walksDone)
+    }
+
+    @Test
+    fun stepsAreCreditedToTheWalkTheyHappenedIn() {
+        // Walk 0-180s, rest 180-210s, walk 210-390s, then ended mid-rest.
+        val s = Session().start(0, walk).advance(walk)
+            .rest(walk, rest).advance(walk + rest)
+            .walk(walk + rest, walk).advance(2 * walk + rest)
+            .rest(2 * walk + rest, rest).end(2 * walk + rest + 10_000)
+        val h = Health()
+            .withSteps(100, 60_000).withSteps(200, 179_000)   // walk 1: 300
+            .withSteps(20, 200_000)                           // rest: not a walk
+            .withSteps(250, 300_000).withSteps(150, 389_000)  // walk 2: 400
+            .withSteps(5, 395_000)                            // final rest
+        assertEquals(725L, h.steps)
+        assertEquals(listOf(300L, 400L), h.stepsPerWalk(s))
+        assertEquals(Stats(min = 300, avg = 350, max = 400), h.stepsPerWalk(s).stats())
+        assertNull("no walks, no stats", emptyList<Long>().stats())
+    }
+
+    @Test
+    fun graphIsDownsampled() {
+        var hr = Health()
+        for (t in 0L..20_000L step 1_000) hr = hr.withHeartRate(90.0, t)
+        assertEquals(listOf(0L, 5_000L, 10_000L, 15_000L, 20_000L), hr.hrSeries.map { it.at })
+        assertEquals("stats still use every sample", 21, hr.hrCount)
+    }
+
+    @Test
+    fun steadyOneSecondStepStreamIsSplitAtWalkBoundary() {
+        // Real sensors report every ~1 s. Regression: merging readings once lumped a whole session together.
+        val s = Session().start(0, 60_000).advance(60_000).rest(60_000, 15_000).advance(75_000)
+            .walk(75_000, 60_000).advance(135_000).end(140_000)
+        var h = Health()
+        for (t in 1_000L..140_000L step 1_000) h = h.withSteps(2, t)
+        assertEquals(280L, h.steps)
+        assertEquals(listOf(120L, 120L), h.stepsPerWalk(s))
     }
 }

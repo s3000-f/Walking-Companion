@@ -35,7 +35,7 @@ There is no system JDK on this Mac. Use Android Studio's bundled one:
 
 ```bash
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-./gradlew :app:testDebugUnitTest      # 6 tests
+./gradlew :app:testDebugUnitTest      # 10 tests
 ./gradlew :app:assembleDebug
 ~/Library/Android/sdk/platform-tools/adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -125,6 +125,25 @@ On the emulator, with settings at 1 min / 5 s:
    - Verified on the emulator with synthetic sensors: the permission prompts, live data (including with the screen off), the finished stats, and that simple mode has no health line and uses the `specialUse` type. Unit tests: 6.
    - Not yet checked on the real watch.
 
+9. **Session summary** (Finished screen, heart rate & steps mode):
+   - heart-rate graph (rests shaded, min/max y-labels, 0:00→length x-labels, "■ rest" key);
+   - HR min/avg/max;
+   - total steps;
+   - steps per walk min/avg/max.
+
+   Implementation:
+   - `Session.intervals` records every walk/rest that ends. A cut-short one is marked `complete = false` and left out of per-walk stats.
+   - `Health` keeps:
+     - `hrSeries`, downsampled to 1 point per 5 s for the graph; stats still use every sample;
+     - raw `stepPoints` from the delta `DataType.STEPS`, about 1/s.
+   - Steps are attributed to walks by timestamp.
+   - Chart colours `#EE5A4F` (line) / `#3B9FE8` (rest band) passed the dataviz palette validator against black.
+   - Bug found on the emulator and fixed:
+     - What happened: merging step points "near the last point" chained a 1/s stream into one point, so steps per walk read 0.
+     - Fix: store raw points.
+     - A regression test now covers a steady 1/s stream across a walk boundary.
+   - Unit tests: 10.
+
 ## Next step
 
-Do a real walk with heart rate & steps on. Compare the step count and heart rate against Samsung Health, and check that the 20 s reminder interval feels right.
+Do a real walk with heart rate & steps on. Compare the step count and heart rate against Samsung Health, check the summary graph looks right with real data, and check that the 20 s reminder interval feels right.

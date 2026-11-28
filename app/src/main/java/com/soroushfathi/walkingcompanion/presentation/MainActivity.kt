@@ -10,6 +10,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +78,7 @@ import com.soroushfathi.walkingcompanion.session.Session
 import com.soroushfathi.walkingcompanion.session.WalkSession
 import com.soroushfathi.walkingcompanion.session.healthPermissions
 import com.soroushfathi.walkingcompanion.session.isGranted
+import com.soroushfathi.walkingcompanion.session.stats
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -230,9 +243,7 @@ private fun TimerScreen(
             }
             if (session.tracksHealth) {
                 if (phase == Phase.FINISHED) {
-                    // Summary is too long for one line on a round screen: heart on one, steps on the next.
-                    item { HealthLine(heart = health.avgHeartRate?.let { "avg $it · max ${health.hrMax}" }, steps = null, showSteps = false) }
-                    item { Text(stepsText(health.steps), style = MaterialTheme.typography.bodyMedium) }
+                    healthSummary(session, health)
                 } else {
                     item { HealthLine(heart = health.currentHeartRate(now)?.toString(), steps = health.steps) }
                 }
@@ -277,18 +288,122 @@ private fun TimerScreen(
 
 /** "♥ 112 · 1,234 steps". Missing values show as "--" while the sensors warm up. */
 @Composable
-private fun HealthLine(heart: String?, steps: Long?, showSteps: Boolean = true) {
+private fun HealthLine(heart: String?, steps: Long?) {
     val text = buildAnnotatedString {
         withStyle(SpanStyle(color = HEART_RED)) { append("♥ ") }
         append(heart ?: "--")
-        if (showSteps) append("  ·  ${stepsText(steps)}")
+        append("  ·  ${steps?.let { "%,d".format(it) } ?: "--"} steps")
     }
     Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
 }
 
-private fun stepsText(steps: Long?) = "${steps?.let { "%,d".format(it) } ?: "--"} steps"
 
 private val HEART_RED = Color(0xFFFF8A80)
+
+// Chart colours, checked with the dataviz palette validator against the black watch surface
+// (lightness, chroma, colour-blind separation, contrast: all pass).
+private val CHART_LINE = Color(0xFFEE5A4F)
+private val CHART_REST = Color(0xFF3B9FE8)
+private const val CHART_GAP_MS = 30_000L // no reading for this long (watch loose): break the line
+
+/** End-of-session summary: heart-rate graph + min/avg/max, total steps, steps per walk. */
+private fun TransformingLazyColumnScope.healthSummary(session: Session, health: Health) {
+    item { SectionLabel("Heart rate (bpm)") }
+    if (health.hrSeries.size >= 2) item { HeartRateChart(session, health) }
+    item {
+        SummaryText(health.avgHeartRate?.let { "min ${health.hrMin} · avg $it · max ${health.hrMax}" } ?: "No heart rate data")
+    }
+    item { SectionLabel("Steps") }
+    item { SummaryText(health.steps?.let { "${"%,d".format(it)} total" } ?: "No step data") }
+    item { SectionLabel("Steps per walk") }
+    item {
+        val perWalk = health.stepsPerWalk(session).stats()
+        SummaryText(
+            perWalk?.let { "min ${"%,d".format(it.min)} · avg ${"%,d".format(it.avg)} · max ${"%,d".format(it.max)}" }
+                ?: "No completed walks"
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(top = 8.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelMedium,
+    )
+}
+
+@Composable
+private fun SummaryText(text: String) {
+    Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+}
+
+/**
+ * Heart rate over the session, one series (so no legend box; the section label names it).
+ * Rests are shaded, with a small key so they don't rely on colour alone.
+ * Y labels are the session's min and max; X runs from 0:00 to the session length.
+ */
+@Composable
+private fun HeartRateChart(session: Session, health: Health) {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+    val axisWidth = 30.dp
+    // Wide side insets: on a round screen the corners of a full-width chart get clipped.
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().height(72.dp)) {
+            Column(
+                Modifier.width(axisWidth).fillMaxHeight().padding(end = 4.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text("${health.hrMax}", style = label, color = ink, maxLines = 1, softWrap = false)
+                Text("${health.hrMin}", style = label, color = ink, maxLines = 1, softWrap = false)
+            }
+            Canvas(Modifier.weight(1f).fillMaxHeight()) {
+                val span = (session.endedAt - session.startedAt).coerceAtLeast(1).toFloat()
+                fun x(t: Long) = ((t - session.startedAt) / span * size.width).coerceIn(0f, size.width)
+                val range = (health.hrMax - health.hrMin).coerceAtLeast(1).toFloat()
+                val inset = 2.dp.toPx() // keep the 2px line inside the plot at min/max
+                fun y(bpm: Int) = inset + (1f - (bpm - health.hrMin) / range) * (size.height - 2 * inset)
+
+                session.intervals.filter { !it.walk }.forEach {
+                    drawRect(
+                        CHART_REST.copy(alpha = 0.28f),
+                        topLeft = Offset(x(it.start), 0f),
+                        size = Size(x(it.end) - x(it.start), size.height),
+                    )
+                }
+                drawLine(ink.copy(alpha = 0.35f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+
+                val points = health.hrSeries
+                val path = Path()
+                points.forEachIndexed { i, p ->
+                    if (i == 0 || p.at - points[i - 1].at > CHART_GAP_MS) path.moveTo(x(p.at), y(p.bpm))
+                    else path.lineTo(x(p.at), y(p.bpm))
+                }
+                drawPath(path, CHART_LINE, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = axisWidth, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("0:00", style = label, color = ink)
+            Spacer(Modifier.weight(1f))
+            if (session.intervals.any { !it.walk }) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = CHART_REST)) { append("■ ") }
+                        append("rest")
+                    },
+                    style = label,
+                    color = ink,
+                )
+                Spacer(Modifier.weight(1f))
+            }
+            Text(formatTime(session.endedAt - session.startedAt), style = label, color = ink)
+        }
+    }
+}
 
 /** Low-power screen: no ticking, no fills. Shows the clock time the interval ends instead of a countdown. */
 @Composable
