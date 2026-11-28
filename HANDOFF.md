@@ -111,6 +111,11 @@ On the emulator, with settings at 1 min / 5 s:
 
 6. User tested on the real watch: vibrations worked but felt short. Made them longer and full strength, and added the repeating reminder buzz. Verified on the emulator: reminders every 20 s, they stop the moment Rest is tapped, and the rest reminders follow the same rule.
 
+7. README added (`a961af9`). Then the user asked for a licence: personal use allowed, business use not, and no reliance on others' licences.
+   - Chose **PolyForm Noncommercial 1.0.0** (`LICENSE.md`, verbatim text plus a `Required Notice` line). It also permits noncommercial organisations (charities, schools, government); the README says so.
+   - Replaced the Material `directions_walk` icon (Apache 2.0) with an original stick-figure drawing, used for the launcher, splash, notification and watch-face icon. It was checked on the emulator.
+   - Still Apache 2.0, and unavoidable: the AndroidX/Compose/Kotlin libraries, downloaded at build time, and the Gradle wrapper in the repo. Apache 2.0 allows any use and doesn't conflict with the licence.
+
 ## Next step
 
 Do another real walk and check that the longer buzzes are noticeable and that the 20 s reminder interval feels right.

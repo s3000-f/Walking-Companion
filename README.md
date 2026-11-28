@@ -94,6 +94,22 @@ HANDOFF.md                        # detailed dev notes, decisions, test log
 
 See [HANDOFF.md](HANDOFF.md) for design decisions, verification steps and next steps.
 
-## Credits
+## License
 
-The walking icon is the Material Design `directions_walk` glyph, licensed under Apache 2.0.
+Copyright (c) 2026 Soroush Fathi.
+
+Walking Companion is **source-available** under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+- ✅ **Allowed:** personal use, plus hobby projects, study, research and other noncommercial purposes. You may modify it and share it on the same terms.
+- ❌ **Not allowed:** use by or for a business, or for any commercial purpose, unless the author has given you a separate license.
+
+The license also lets charities, schools, public research organisations and government bodies use it, as long as the use is noncommercial. Contact the author for commercial licensing.
+
+All code, artwork and the app icon in this repository are original work by the author.
+
+### Third-party software
+
+These tools carry their own Apache 2.0 licence, which allows any use and does not change the terms above:
+
+- **Libraries (not stored in this repo):** the app is built with Kotlin, AndroidX and Jetpack Compose for Wear OS. Gradle downloads them at build time.
+- **Gradle wrapper (stored in this repo):** `gradlew`, `gradlew.bat` and `gradle/wrapper/`. It's standard build tooling from the Gradle project.
