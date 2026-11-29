@@ -79,6 +79,14 @@ import com.soroushfathi.walkingcompanion.session.WalkSession
 import com.soroushfathi.walkingcompanion.session.healthPermissions
 import com.soroushfathi.walkingcompanion.session.isGranted
 import com.soroushfathi.walkingcompanion.session.stats
+import com.soroushfathi.walkingcompanion.session.steps
+import com.soroushfathi.walkingcompanion.session.WalkService
+import com.soroushfathi.walkingcompanion.session.formatDay
+import com.soroushfathi.walkingcompanion.session.formatTime
+import com.soroushfathi.walkingcompanion.session.recordLine
+import com.soroushfathi.walkingcompanion.session.sendToPhone
+import com.soroushfathi.walkingcompanion.session.title
+import com.soroushfathi.walkingcompanion.session.walks
 import kotlinx.coroutines.delay
 import com.soroushfathi.walkingcompanion.session.SessionRecord
 import kotlinx.coroutines.Dispatchers
@@ -98,7 +106,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         // Restores a session the app was killed in the middle of, and restarts its timer service.
-        WalkSession.init(this)
+        WalkSession.init(this, WalkService::class.java)
         if (WalkSession.state.value.isActive) WalkSession.act(this) { s, _ -> s }
         // Ambient support keeps the timer on screen (dimmed) instead of dropping to the watch face.
         lifecycle.addObserver(
@@ -130,6 +138,10 @@ private fun WalkApp(ambient: Boolean) {
     val session by WalkSession.state.collectAsState()
     val health by WalkSession.health.collectAsState()
     val lastRecord by WalkSession.lastRecord.collectAsState()
+
+    // Copy history to the phone app: everything once per launch (catches up v1.0 sessions), then each new one.
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { sendToPhone(context, WalkSession.history()) } }
+    LaunchedEffect(lastRecord) { lastRecord?.let { sendToPhone(context, listOf(it)) } }
 
     // Health mode needs at least one sensor permission; if all are denied the session runs in simple mode.
     fun startSession() {
@@ -317,7 +329,7 @@ private fun HealthLine(heart: String?, steps: Long?) {
     val text = buildAnnotatedString {
         withStyle(SpanStyle(color = HEART_RED)) { append("♥ ") }
         append(heart ?: "--")
-        append("  ·  ${steps?.let { "%,d".format(it) } ?: "--"} steps")
+        append("  ·  ${steps?.let(::steps) ?: "-- steps"}")
     }
     Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
 }
@@ -535,23 +547,10 @@ private fun DeleteDialog(record: SessionRecord?, onConfirm: (SessionRecord) -> U
 
 /** "Sat, Nov 28 · 6:52 PM" in the watch's locale and 12/24 h setting. */
 @Composable
-private fun formatDate(wallMs: Long) = "${formatDay(wallMs)} · ${formatClock(wallMs)}"
+private fun formatDate(wallMs: Long): String = com.soroushfathi.walkingcompanion.session.formatDate(LocalContext.current, wallMs)
 
-/** "Sat, Nov 28" */
-private fun formatDay(wallMs: Long) =
-    DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), wallMs).toString()
-
-/** "6:52 PM" or "18:52", following the watch setting. */
 @Composable
-private fun formatClock(wallMs: Long): String =
-    DateFormat.getTimeFormat(LocalContext.current).format(java.util.Date(wallMs))
-
-/** "12:30 · 4 walks · 1,234 steps" */
-private fun recordLine(r: SessionRecord) = buildList {
-    add(formatTime(r.durationMs))
-    add(walks(r.walks))
-    r.steps?.let { add("${"%,d".format(it)} steps") }
-}.joinToString(" · ")
+private fun formatClock(wallMs: Long): String = com.soroushfathi.walkingcompanion.session.formatClock(LocalContext.current, wallMs)
 
 /** Low-power screen: no ticking, no fills. Shows the clock time the interval ends instead of a countdown. */
 @Composable
@@ -669,22 +668,4 @@ private fun RoundButton(symbol: String, description: String, onClick: () -> Unit
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(symbol) }
     }
-}
-
-private fun title(s: Session): String = when (s.phase) {
-    Phase.IDLE -> "Ready"
-    Phase.WALK -> "Walk ${s.walksDone + 1}"
-    Phase.WALK_DONE -> "Walk ${s.walksDone} done"
-    Phase.REST -> "Rest"
-    Phase.REST_DONE -> "Rest done"
-    Phase.FINISHED -> "Finished"
-}
-
-private fun walks(n: Int) = if (n == 1) "1 walk" else "$n walks"
-
-// roundUp: a countdown shows 0:01 until it truly ends, never 0:00 early.
-private fun formatTime(ms: Long, roundUp: Boolean = false): String {
-    val s = if (roundUp) (ms + 999) / 1000 else ms / 1000
-    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
-    else "%d:%02d".format(s / 60, s % 60)
 }

@@ -1,0 +1,6 @@
+<resources>
+    <!-- Dark only: matches the watch, and the chart colours were validated against a dark surface. -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

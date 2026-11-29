@@ -28,6 +28,8 @@ data class SessionRecord(
     val hrMax: Int? = null,
     val steps: Long? = null,
     val stepsPerWalk: List<Long> = emptyList(),
+    /** Model of the device that recorded it ("SM-R920", "Pixel 7 Pro"); null in records from v1.0. */
+    val device: String? = null,
 ) {
     val id get() = startedAtWall
 
@@ -65,9 +67,13 @@ fun bootWallMs(wallNow: Long, elapsedNow: Long) = wallNow - elapsedNow
 
 fun sameBoot(savedBootWallMs: Long, currentBootWallMs: Long) = abs(savedBootWallMs - currentBootWallMs) < 60_000
 
-internal val historyJson = Json { ignoreUnknownKeys = true } // older/newer app versions can still read each other's files
+val historyJson = Json { ignoreUnknownKeys = true } // older/newer app versions can still read each other's files
 
 /** Plain JSON files in the app's private storage: one per finished session, plus one for the live session. */
+/** Data Layer path prefix for finished sessions sent from the watch to the phone: "/session/<id>". */
+const val SYNC_PATH = "/session"
+const val SYNC_KEY_JSON = "json"
+
 class SessionStore(context: Context) {
     private val dir = File(context.filesDir, "history").apply { mkdirs() }
     private val live = File(context.filesDir, "live.json")

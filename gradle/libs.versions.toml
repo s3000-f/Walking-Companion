@@ -12,6 +12,9 @@ wearOngoing = "1.1.0"
 junit = "4.13.2"
 healthServices = "1.1.0"
 serialization = "1.9.0"
+coroutines = "1.9.0"
+core = "1.18.0"
+playServicesWearable = "19.0.0"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -30,9 +33,15 @@ wear = { group = "androidx.wear", name = "wear", version.ref = "wear" }
 wear-ongoing = { group = "androidx.wear", name = "wear-ongoing", version.ref = "wearOngoing" }
 health-services = { group = "androidx.health", name = "health-services-client", version.ref = "healthServices" }
 serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
+core = { group = "androidx.core", name = "core", version.ref = "core" }
+phone-icons = { group = "androidx.compose.material", name = "material-icons-core" }
+phone-material3 = { group = "androidx.compose.material3", name = "material3" }
+coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+play-services-wearable = { group = "com.google.android.gms", name = "play-services-wearable", version.ref = "playServicesWearable" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

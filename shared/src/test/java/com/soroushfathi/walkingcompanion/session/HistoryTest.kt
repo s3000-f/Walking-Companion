@@ -72,4 +72,14 @@ class HistoryTest {
         assertTrue("same boot, clock nudged by NTP", sameBoot(boot, boot + 2_000))
         assertFalse("rebooted an hour later", sameBoot(boot, boot + 3_600_000))
     }
+
+    // The watch sends records to the phone as this JSON; a v1.0 watch record has no device field.
+    @Test
+    fun syncedRecordKeepsDeviceAndV1RecordsHaveNone() {
+        val r = SessionRecord.from(finishedSession(), health(), wallNow = 1_700_000_000_000, elapsedNow = t0 + 200_000)
+            .copy(device = "SM-R920")
+        assertEquals("SM-R920", historyJson.decodeFromString<SessionRecord>(historyJson.encodeToString(r)).device)
+        val v1 = """{"startedAtWall":1,"durationMs":2,"walks":0,"tracksHealth":false}"""
+        assertNull(historyJson.decodeFromString<SessionRecord>(v1).device)
+    }
 }

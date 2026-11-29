@@ -23,5 +23,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Walking Companion"
-include(":app")
+include(":app", ":mobile", ":shared")
  
