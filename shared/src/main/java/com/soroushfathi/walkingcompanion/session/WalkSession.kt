@@ -39,6 +39,7 @@ object WalkSession {
     fun init(context: Context, service: Class<out Service>) {
         this.service = service
         if (store != null) return
+        DiagLog.init(context.applicationContext)
         val s = SessionStore(context.applicationContext).also { store = it }
         val snap = s.loadLive() ?: return
         val bootNow = bootWallMs(System.currentTimeMillis(), SystemClock.elapsedRealtime())
@@ -90,6 +91,7 @@ object WalkSession {
                 val record = SessionRecord.from(after, _health.value, System.currentTimeMillis(), SystemClock.elapsedRealtime())
                     .copy(device = Build.MODEL)
                 store.save(record)
+                DiagLog.log("finished raw=${historyJson.encodeToString(LiveSnapshot(after, _health.value, 0))}")
                 store.clearLive()
                 _lastRecord.value = record
             }

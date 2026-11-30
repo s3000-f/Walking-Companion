@@ -40,6 +40,12 @@ internal class HealthTracker(private val context: Context) {
             // Per-interval step counts (not the running total) carry their time span. With the screen off the
             // watch sends one reading per ~walk; keeping start and end lets stepsPerWalk split it at walk edges.
             val steps = update.latestMetrics.getData(DataType.STEPS)
+            steps.forEach {
+                DiagLog.log("steps n=${it.value} start=${it.startDurationFromBoot.toMillis()} end=${it.endDurationFromBoot.toMillis()}")
+            }
+            if (heartRates.isNotEmpty()) {
+                DiagLog.log("hr n=${heartRates.size} bpm=${heartRates.joinToString(",") { "${it.value.toInt()}@${it.timeDurationFromBoot.toMillis()}" }}")
+            }
             WalkSession.updateHealth { h ->
                 var next = h
                 heartRates.forEach { next = next.withHeartRate(it.value, it.timeDurationFromBoot.toMillis()) }
@@ -50,11 +56,14 @@ internal class HealthTracker(private val context: Context) {
 
         override fun onRegistrationFailed(throwable: Throwable) {
             Log.w(TAG, "Health updates unavailable", throwable)
+            DiagLog.log("health registration failed: $throwable")
         }
 
         override fun onRegistered() = Unit
         override fun onLapSummaryReceived(lapSummary: ExerciseLapSummary) = Unit
-        override fun onAvailabilityChanged(dataType: DataType<*, *>, availability: Availability) = Unit
+        override fun onAvailabilityChanged(dataType: DataType<*, *>, availability: Availability) {
+            DiagLog.log("availability ${dataType.name}=$availability")
+        }
     }
 
     suspend fun start() {
@@ -64,13 +73,17 @@ internal class HealthTracker(private val context: Context) {
                 if (context.isGranted(heartRatePermission())) add(DataType.HEART_RATE_BPM)
                 if (context.isGranted(Manifest.permission.ACTIVITY_RECOGNITION)) add(DataType.STEPS)
             }.intersect(client.getCapabilities().getExerciseTypeCapabilities(ExerciseType.WALKING).supportedDataTypes)
+            DiagLog.log("health start wanted=${wanted.map { it.name }}")
             if (wanted.isEmpty()) return
             client.setUpdateCallback(callback)
             client.startExercise(
                 ExerciseConfig(ExerciseType.WALKING, wanted, isAutoPauseAndResumeEnabled = false, isGpsEnabled = false)
             )
             active = true
-        }.onFailure { Log.w(TAG, "Could not start health tracking", it) }
+        }.onFailure {
+            Log.w(TAG, "Could not start health tracking", it)
+            DiagLog.log("health start failed: $it")
+        }
     }
 
     /** Fire-and-forget so it also works from onDestroy. */
