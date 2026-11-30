@@ -151,4 +151,20 @@ class SessionTest {
         assertEquals(280L, h.steps)
         assertEquals(listOf(120L, 120L), h.stepsPerWalk(s))
     }
+
+    @Test
+    fun screenOffBatchIsSharedAcrossItsSpan() {
+        // Real Galaxy Watch 5 Pro log (2026-11-30, screen off): the watch sent each walk's steps as ONE reading
+        // whose end fell ~2 s after the walk ended. Regression: crediting by end time gave every walk 0 steps.
+        val t0 = 95_650_893L
+        val s = Session().start(t0, 60_000).advance(t0 + 60_000)
+            .rest(95_713_759, 30_000).advance(95_743_759)
+            .walk(95_746_149, 60_000).advance(95_806_149).end(95_813_617)
+        val h = Health()
+            .withSteps(81, start = 95_652_977, at = 95_712_871)
+            .withSteps(92, start = 95_746_199, at = 95_808_131)
+            .withSteps(1, at = 95_809_362) // single reading after the last walk
+        assertEquals(174L, h.steps)
+        assertEquals(listOf(78L, 89L), h.stepsPerWalk(s))
+    }
 }

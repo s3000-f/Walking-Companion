@@ -76,9 +76,12 @@ data class Session(
 @Serializable
 data class HrPoint(val at: Long, val bpm: Int)
 
-/** Steps counted in the sensor's reporting window ending at [at]. */
+/**
+ * Steps counted in the sensor's reporting window [start]..[at]. With the screen off the watch batches a
+ * whole walk into one window; a point event (phone step detector) has start == at.
+ */
 @Serializable
-data class StepPoint(val at: Long, val count: Long)
+data class StepPoint(val at: Long, val count: Long, val start: Long = at)
 
 /** Heart rate and steps for one session. Pure, like [Session]. Times are elapsedRealtime millis. */
 @Serializable
@@ -116,14 +119,18 @@ data class Health(
         )
     }
 
-    /** Adds [count] steps that ended at [at]. Kept unmerged (~1 point/s, ~3,600/hour) so walk boundaries are exact. */
-    fun withSteps(count: Long, at: Long): Health =
-        if (count <= 0) this else copy(steps = (steps ?: 0) + count, stepPoints = stepPoints + StepPoint(at, count))
+    /** Adds [count] steps taken between [start] and [at]. Kept unmerged (~1 point/s, ~3,600/hour) so walk boundaries are exact. */
+    fun withSteps(count: Long, at: Long, start: Long = at): Health =
+        if (count <= 0) this else copy(steps = (steps ?: 0) + count, stepPoints = stepPoints + StepPoint(at, count, start))
 
     /** Steps in each completed walk, in order. Partial (ended-early) walks are left out so they don't skew min/avg. */
     fun stepsPerWalk(session: Session): List<Long> =
         session.intervals.filter { it.walk && it.complete }.map { w ->
-            stepPoints.filter { it.at > w.start && it.at <= w.end }.sumOf { it.count }
+            stepPoints.sumOf { p ->
+                if (p.at <= p.start) { if (p.at > w.start && p.at <= w.end) p.count.toDouble() else 0.0 }
+                // A window spanning the walk's edge: credit the share that overlaps, assuming an even pace.
+                else p.count * (minOf(p.at, w.end) - maxOf(p.start, w.start)).coerceAtLeast(0) / (p.at - p.start).toDouble()
+            }.roundToLong()
         }
 
     companion object {

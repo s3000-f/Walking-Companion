@@ -82,4 +82,10 @@ class HistoryTest {
         val v1 = """{"startedAtWall":1,"durationMs":2,"walks":0,"tracksHealth":false}"""
         assertNull(historyJson.decodeFromString<SessionRecord>(v1).device)
     }
+
+    // A live session saved by v1.1 has step points without a start; they load as point readings.
+    @Test
+    fun v11StepPointsLoadAsPointReadings() {
+        assertEquals(StepPoint(at = 5, count = 2, start = 5), historyJson.decodeFromString<StepPoint>("""{"at":5,"count":2}"""))
+    }
 }

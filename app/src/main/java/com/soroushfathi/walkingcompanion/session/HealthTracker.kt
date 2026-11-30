@@ -37,13 +37,13 @@ internal class HealthTracker(private val context: Context) {
     private val callback = object : ExerciseUpdateCallback {
         override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
             val heartRates = update.latestMetrics.getData(DataType.HEART_RATE_BPM)
-            // Per-interval step counts (not the running total) carry timestamps, so steps delivered
-            // late in a screen-off batch are still credited to the walk they happened in.
+            // Per-interval step counts (not the running total) carry their time span. With the screen off the
+            // watch sends one reading per ~walk; keeping start and end lets stepsPerWalk split it at walk edges.
             val steps = update.latestMetrics.getData(DataType.STEPS)
             WalkSession.updateHealth { h ->
                 var next = h
                 heartRates.forEach { next = next.withHeartRate(it.value, it.timeDurationFromBoot.toMillis()) }
-                steps.forEach { next = next.withSteps(it.value, it.endDurationFromBoot.toMillis()) }
+                steps.forEach { next = next.withSteps(it.value, it.endDurationFromBoot.toMillis(), it.startDurationFromBoot.toMillis()) }
                 next
             }
         }
