@@ -64,7 +64,6 @@ abstract class IntervalService : Service() {
         )
         scope.launch {
             WalkSession.state.collectLatest { s ->
-                DiagLog.log("phase ${s.phase} startedAt=${s.startedAt} endsAt=${s.intervalEndsAt} tracksHealth=${s.tracksHealth}")
                 if (!s.isActive) {
                     stopTracking()
                     stopForeground(STOP_FOREGROUND_REMOVE)

@@ -7,7 +7,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import com.soroushfathi.walkingcompanion.session.DiagLog
 import com.soroushfathi.walkingcompanion.session.IntervalService
 import com.soroushfathi.walkingcompanion.session.WalkSession
 
@@ -31,7 +30,6 @@ class WalkService : IntervalService(), SensorEventListener {
 
     // One event per step. Timestamps are elapsedRealtime nanos, the same clock as Session.
     override fun onSensorChanged(event: SensorEvent) {
-        DiagLog.log("step at=${event.timestamp / 1_000_000}")
         WalkSession.updateHealth { it.withSteps(1, event.timestamp / 1_000_000) }
     }
 
